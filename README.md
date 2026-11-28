@@ -314,6 +314,8 @@ cp .env.example .env        # Windows: copy .env.example .env
 | `RAG_ADMIN_USERNAME` / `RAG_ADMIN_PASSWORD_HASH` | for first setup | Bootstrap admin login |
 | `MYSQL_DATABASE`, `MYSQL_USER` | yes | MySQL connection |
 | `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_PASSWORD` | no | Defaults: `127.0.0.1`, `3306`, empty |
+| `LLM_PROVIDER` | no | `ollama` (default) or `bedrock` |
+| `BEDROCK_REGION`, `BEDROCK_MODEL_ID` | no | Used with `bedrock`. Defaults: `ap-southeast-2`, `apac.amazon.nova-lite-v1:0`. Credentials come from an IAM role or AWS CLI profile; prompts, including retrieved document text, are sent to AWS |
 | `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OLLAMA_TIMEOUT_SECONDS` | no | Defaults: `http://127.0.0.1:11434`, `llama3.2`, `120` |
 | `CORS_ALLOW_ORIGINS` | no | Comma-separated browser origins; default `http://127.0.0.1:5500,http://localhost:5500`. `*` is refused |
 | `RAG_EVAL_OWNER_ID` | only for `src/test_graph.py` | User whose real knowledge base the manual graph script queries (the benchmark does not need it) |

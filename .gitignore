@@ -50,3 +50,4 @@ test_auth_flow.py
 test_rag_project.py
 P0_PROGRESS.md
 docs
+DEPLOYMENT_AWS.md

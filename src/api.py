@@ -293,17 +293,28 @@ def readiness() -> dict[str, object]:
         logger.exception("Readiness check: Chroma unavailable")
         checks["chroma"] = "error"
 
+    llm_check = "llm"
     try:
-        import json
-        import os
-        from urllib.request import urlopen
-        ollama_url = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
-        with urlopen(f"{ollama_url}/api/tags", timeout=3) as response:
-            json.load(response)
-        checks["ollama"] = "ok"
+        from llm import get_llm_provider
+        llm_check = get_llm_provider()
+
+        if llm_check == "bedrock":
+            # Only confirms that AWS credentials can be found. It does not
+            # call the model, so readiness checks never cost tokens.
+            import boto3
+            if boto3.Session().get_credentials() is None:
+                raise RuntimeError("No AWS credentials found.")
+        else:
+            import json
+            from urllib.request import urlopen
+            ollama_url = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
+            with urlopen(f"{ollama_url}/api/tags", timeout=3) as response:
+                json.load(response)
+
+        checks[llm_check] = "ok"
     except Exception:
-        logger.warning("Readiness check: Ollama unavailable")
-        checks["ollama"] = "error"
+        logger.warning("Readiness check: LLM backend unavailable")
+        checks[llm_check] = "error"
 
     ready = all(value == "ok" for value in checks.values())
     if not ready:
