@@ -132,7 +132,7 @@ function resetChat() {
             <p>
                 Answers are generated from your
                 indexed documents using hybrid
-                retrieval and local AI.
+                retrieval and AI.
             </p>
         </div>
     `;
