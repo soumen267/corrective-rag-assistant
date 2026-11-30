@@ -523,7 +523,3 @@ corrective-rag-assistant/
 | Backend | Python, FastAPI, Pydantic, Uvicorn, SQLAlchemy, PyMySQL, PyJWT |
 | Frontend | HTML, CSS, JavaScript |
 | DevOps | GitHub Actions, AWS EC2, IAM, Systems Manager, Nginx, Docker |
-
-## License
-
-This project is intended for learning and portfolio demonstration.
