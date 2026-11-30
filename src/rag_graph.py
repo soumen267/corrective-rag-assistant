@@ -1,4 +1,5 @@
-from typing import TypedDict
+import re
+from typing import NamedTuple, TypedDict
 
 from langchain_core.documents import Document
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -8,6 +9,11 @@ from citations import Citation, create_citations
 from conversation import ConversationHistory
 from corrective_rewriter import rewrite_for_retrieval
 from document_grader import grade_documents
+from groundedness import (
+    block_ungrounded_answers,
+    check_groundedness,
+    groundedness_check_enabled,
+)
 
 from llm import get_llm
 from prompt_safety import UNTRUSTED_DATA_RULES, wrap_untrusted
@@ -35,6 +41,10 @@ class RAGState(TypedDict):
     answer: str
 
     citations: list[Citation]
+
+    # True/False after the groundedness check; None when no answer was
+    # generated (fallback) or the check is disabled.
+    grounded: bool | None
 
     retry_count: int
     max_retries: int
@@ -185,15 +195,19 @@ def route_after_grading(
     return "fallback"
 
 
+FALLBACK_ANSWER = (
+    "I don't have enough information "
+    "in the provided documents."
+)
+
+
 def fallback_node(
     state: RAGState,
 ) -> dict:
     return {
-        "answer": (
-            "I don't have enough information "
-            "in the provided documents."
-        ),
+        "answer": FALLBACK_ANSWER,
         "citations": [],
+        "grounded": None,
     }
 
 
@@ -270,9 +284,44 @@ Current question:
     }
 
 
+def check_groundedness_node(
+    state: RAGState,
+) -> dict:
+    if not groundedness_check_enabled():
+        return {"grounded": None}
+
+    grounded = check_groundedness(
+        answer=state["answer"],
+        documents=state["documents"],
+    )
+
+    print("\n[Graph: Groundedness]")
+    print(f"grounded={grounded}")
+
+    if not grounded and block_ungrounded_answers():
+        return {
+            "answer": FALLBACK_ANSWER,
+            "relevant_results": [],
+            "grounded": False,
+        }
+
+    return {"grounded": grounded}
+
+
+def is_abstention(answer: str) -> bool:
+    """True when the whole reply is the 'not enough information' sentence."""
+    text = re.sub(r"\[Source \d+\]", "", answer).replace("’", "'")
+    return text.strip(" .\n").lower() == FALLBACK_ANSWER.rstrip(".").lower()
+
+
 def citations_node(
     state: RAGState,
 ) -> dict:
+    # The model sometimes declines and still adds [Source N]; an answer that
+    # used nothing from the documents must not list sources.
+    if is_abstention(state["answer"]):
+        return {"answer": FALLBACK_ANSWER, "citations": []}
+
     citations = create_citations(
         state["relevant_results"]
     )
@@ -282,8 +331,42 @@ def citations_node(
     }
 
 
+GREETINGS = {
+    "hi",
+    "hello",
+    "hey",
+    "good morning",
+    "good afternoon",
+    "good evening",
+}
+
+GREETING_ANSWER = "Hello! Ask me a question about your uploaded documents."
+
+
+def route_start(
+    state: RAGState,
+) -> str:
+    # Only a message that is nothing but a greeting skips retrieval.
+    text = state["question"].strip().lower().rstrip("!.?, ")
+    return "greeting" if text in GREETINGS else "rewrite_query"
+
+
+def greeting_node(
+    state: RAGState,
+) -> dict:
+    return {
+        "answer": GREETING_ANSWER,
+        "citations": [],
+    }
+
+
 def build_rag_graph():
     builder = StateGraph(RAGState)
+
+    builder.add_node(
+        "greeting",
+        greeting_node,
+    )
 
     builder.add_node(
         "rewrite_query",
@@ -316,13 +399,24 @@ def build_rag_graph():
     )
 
     builder.add_node(
+        "check_groundedness",
+        check_groundedness_node,
+    )
+
+    builder.add_node(
         "citations",
         citations_node,
     )
 
-    builder.add_edge(
+    builder.add_conditional_edges(
         START,
-        "rewrite_query",
+        route_start,
+        ["greeting", "rewrite_query"],
+    )
+
+    builder.add_edge(
+        "greeting",
+        END,
     )
 
     builder.add_edge(
@@ -352,6 +446,11 @@ def build_rag_graph():
 
     builder.add_edge(
         "generate",
+        "check_groundedness",
+    )
+
+    builder.add_edge(
+        "check_groundedness",
         "citations",
     )
 
@@ -371,11 +470,17 @@ def build_rag_graph():
 rag_graph = build_rag_graph()
 
 
-def ask_with_graph(
+class RAGAnswer(NamedTuple):
+    answer: str
+    citations: list[Citation]
+    grounded: bool | None
+
+
+def run_graph(
     question: str,
     history: ConversationHistory,
     owner_id: str,
-) -> tuple[str, list[Citation]]:
+) -> RAGAnswer:
     initial_state: RAGState = {
         "question": question,
         "history": history,
@@ -386,6 +491,7 @@ def ask_with_graph(
         "documents": [],
         "answer": "",
         "citations": [],
+        "grounded": None,
         "retry_count": 0,
         "max_retries": 1,
     }
@@ -395,9 +501,22 @@ def ask_with_graph(
     )
 
     answer = result["answer"]
-    citations = result["citations"]
 
     history.add_user_message(question)
     history.add_assistant_message(answer)
 
-    return answer, citations
+    return RAGAnswer(
+        answer=answer,
+        citations=result["citations"],
+        grounded=result.get("grounded"),
+    )
+
+
+def ask_with_graph(
+    question: str,
+    history: ConversationHistory,
+    owner_id: str,
+) -> tuple[str, list[Citation]]:
+    """Backward-compatible wrapper that drops the groundedness verdict."""
+    result = run_graph(question, history, owner_id)
+    return result.answer, result.citations

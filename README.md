@@ -109,7 +109,10 @@ backend to a lightweight web interface.
                      Ollama LLM
                          │
                          ▼
-               Answer + Citations
+               Groundedness Check
+                         │
+                         ▼
+        Answer + Citations + grounded flag
 ```
 
 ## RAG Pipeline
@@ -174,7 +177,24 @@ The model is instructed to answer only from retrieved context and reference supp
 
 `[Source 1]`
 
-### 8. Structured citations
+### 8. Groundedness check
+
+After generation, one more LLM call checks the answer against the graded
+chunks and the API returns `"grounded": true | false` (`null` when the fallback
+answered or the check is off). "Not enough information" replies are marked
+grounded in code, without an LLM call.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `RAG_GROUNDEDNESS_CHECK` | `true` | Set `false` to skip the extra LLM call |
+| `RAG_BLOCK_UNGROUNDED` | `false` | Replace an unsupported answer with the fallback reply instead of flagging it |
+
+With llama3.2 (3B), a longer rubric-style prompt judged every answer
+unsupported. A short yes/no fact-check prompt separated supported from
+unsupported answers in manual checks, so that is what ships. It is a signal,
+not proof: it is not yet scored on a labelled set.
+
+### 9. Structured citations
 
 The API returns citation metadata including:
 
@@ -562,11 +582,13 @@ Ollama allows the application to run the generation model locally without requir
 
 - Streaming responses
 - Structured-output, batched relevance grading
+- Docker: a `Dockerfile` is included; the full stack (with MySQL, the MCP server
+  and the support agent) is in the `support-agent` repository's `docker-compose.yml`
 - Shared rate limiting and caching (e.g. Redis) for multi-worker deployment
 - Harder, independently authored evaluation set and answer-quality metrics
 - Reranker-score threshold as a cheap pre-filter before LLM grading
 - Integration tests against a real MySQL, Chroma and Ollama
-- Docker Compose (API + MySQL + Ollama)
+- A labelled faithfulness set to measure the groundedness check
 - Database migrations (Alembic)
 
 ## Security Notes

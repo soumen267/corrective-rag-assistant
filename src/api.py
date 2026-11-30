@@ -31,7 +31,7 @@ from knowledge_base import (
     list_knowledge_files,
 )
 from load_documents import SUPPORTED_EXTENSIONS
-from rag_graph import ask_with_graph
+from rag_graph import run_graph
 
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -142,6 +142,9 @@ class ChatResponse(BaseModel):
     session_id: str
     answer: str
     sources: list[CitationResponse]
+    # True/False from the post-generation check; null when no answer was
+    # generated from documents or the check is disabled.
+    grounded: bool | None = None
 
 
 class ClearSessionResponse(BaseModel):
@@ -349,7 +352,7 @@ def chat(
             current_user,
         )
 
-        answer, citations = ask_with_graph(
+        answer, citations, grounded = run_graph(
             question=question,
             history=history,
             owner_id=current_user,
@@ -404,6 +407,7 @@ def chat(
         session_id=session_id,
         answer=answer,
         sources=citation_responses,
+        grounded=grounded,
     )
 
 

@@ -121,6 +121,7 @@ def test_chat_endpoint_returns_answer_and_persists_exchange(
     client, auth_headers, monkeypatch
 ):
     from citations import Citation
+    from rag_graph import RAGAnswer
 
     headers = auth_headers("alice")
     citation = Citation(
@@ -135,9 +136,9 @@ def test_chat_endpoint_returns_answer_and_persists_exchange(
 
     def fake_ask(question, history, owner_id):
         assert owner_id == "alice"  # retrieval is scoped to the caller
-        return "The answer [Source 1]", [citation]
+        return RAGAnswer("The answer [Source 1]", [citation], True)
 
-    monkeypatch.setattr(api, "ask_with_graph", fake_ask)
+    monkeypatch.setattr(api, "run_graph", fake_ask)
 
     response = client.post("/chat", headers=headers, json={"question": "Q?"})
 
@@ -145,6 +146,7 @@ def test_chat_endpoint_returns_answer_and_persists_exchange(
     body = response.json()
     assert body["answer"] == "The answer [Source 1]"
     assert body["sources"][0]["chunk_id"] == "c1"
+    assert body["grounded"] is True
 
     _, history = api.get_or_create_session(body["session_id"], "alice")
     assert [m.role for m in history.get_messages()] == ["user", "assistant"]
@@ -156,7 +158,7 @@ def test_chat_failure_returns_generic_500(client, auth_headers, monkeypatch):
     def boom(**_kwargs):
         raise RuntimeError("ollama connection refused at 127.0.0.1:11434")
 
-    monkeypatch.setattr(api, "ask_with_graph", boom)
+    monkeypatch.setattr(api, "run_graph", boom)
 
     response = client.post("/chat", headers=headers, json={"question": "Q?"})
 

@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  # "Run workflow" button, for example to deploy after starting a stopped server.
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   pytest:
@@ -30,3 +35,75 @@ jobs:
 
       - name: Run tests
         run: python -m pytest
+
+  # Deploys through AWS Systems Manager: no SSH access and no stored AWS keys.
+  # Skipped until the AWS_ROLE_ARN repository variable exists.
+  # Setup: DEPLOYMENT_AWS.md, "Automatic deployment".
+  deploy:
+    needs: pytest
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request' &&
+      vars.AWS_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      id-token: write # lets the job sign in to AWS
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+
+    steps:
+      # The AWS role's trust policy must match this value exactly. Only the
+      # "sub" text is printed, never the token.
+      - name: Show the identity AWS will check
+        run: |
+          token="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)"
+          python3 -c 'import base64, json, sys
+          part = sys.argv[1].split(".")[1]
+          print("sub =", json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))["sub"])' "$token"
+
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Update the server
+        env:
+          INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+        run: |
+          # Runs deploy/update.sh as it exists in the commit that passed the tests.
+          command="sudo -u ubuntu -H bash -c 'set -e; cd /home/ubuntu/rag-learning; GIT_TERMINAL_PROMPT=0 git fetch --quiet origin main; f=\$(mktemp); git show $GITHUB_SHA:deploy/update.sh > \$f; bash \$f $GITHUB_SHA'"
+          parameters="$(jq -cn --arg c "$command" '{commands: [$c], executionTimeout: ["900"]}')"
+
+          if ! command_id="$(aws ssm send-command \
+              --instance-ids "$INSTANCE_ID" \
+              --document-name AWS-RunShellScript \
+              --comment "Deploy $GITHUB_SHA" \
+              --parameters "$parameters" \
+              --query Command.CommandId --output text)"; then
+            echo "::error::Could not reach the server. Check that it is running, then re-run this job."
+            exit 1
+          fi
+
+          status=Pending
+          for _ in $(seq 1 120); do
+            sleep 10
+            status="$(aws ssm get-command-invocation \
+              --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+              --query Status --output text || echo Pending)"
+            case "$status" in
+              Success|Failed|Cancelled|TimedOut) break ;;
+            esac
+          done
+
+          for field in StandardOutputContent StandardErrorContent; do
+            aws ssm get-command-invocation \
+              --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+              --query "$field" --output text
+          done
+
+          echo "Deployment status: $status"
+          [ "$status" = "Success" ]
