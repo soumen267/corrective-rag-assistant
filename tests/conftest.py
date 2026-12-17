@@ -37,8 +37,10 @@ def sqlite_session_factory():
     from sqlalchemy.orm import sessionmaker
     from sqlalchemy.pool import StaticPool
 
+    import audit  # noqa: F401
     import chat_models  # noqa: F401  (register tables on Base)
     import document_models  # noqa: F401
+    import feedback_models  # noqa: F401
     import token_store  # noqa: F401
     import user_models  # noqa: F401
     from database import Base
@@ -67,6 +69,7 @@ def client(sqlite_session_factory, monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
 
     import api
+    import audit
     import auth_routes
     import knowledge_base
     from database import get_db
@@ -80,6 +83,7 @@ def client(sqlite_session_factory, monkeypatch, tmp_path):
 
     api.app.dependency_overrides[get_db] = override_get_db
     monkeypatch.setattr(api, "SessionLocal", sqlite_session_factory)
+    monkeypatch.setattr(audit, "SessionLocal", sqlite_session_factory)
     monkeypatch.setattr(knowledge_base, "DATA_DIRECTORY", tmp_path / "data")
 
     # Login rate-limit state is module-global; isolate every test.
@@ -130,3 +134,13 @@ def auth_headers(client, make_user):
         return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
     return _auth_headers
+
+
+@pytest.fixture(autouse=True)
+def _fresh_answer_cache():
+    """The answer cache is process-wide; keep tests independent."""
+    import answer_cache
+
+    answer_cache.clear_all()
+    yield
+    answer_cache.clear_all()

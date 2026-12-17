@@ -1,10 +1,13 @@
+import os
+from concurrent.futures import ThreadPoolExecutor
+
 from langchain_core.documents import Document
 from langchain_core.messages import (
     HumanMessage,
     SystemMessage,
 )
 
-from llm import get_llm
+from llm import get_fast_llm
 from prompt_safety import wrap_untrusted
 
 
@@ -49,7 +52,7 @@ Retrieved document:
 {wrap_untrusted("document", document.page_content)}
 """.strip()
 
-    llm = get_llm()
+    llm = get_fast_llm()
 
     response = llm.invoke(
         [
@@ -69,6 +72,17 @@ Retrieved document:
     return result == RELEVANT
 
 
+def _score_threshold(name: str) -> float | None:
+    """Read an optional reranker-score threshold from the environment."""
+    value = os.getenv(name, "").strip()
+    if not value:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
 def grade_documents(
     question: str,
     search_results: list[
@@ -78,14 +92,48 @@ def grade_documents(
     """
     Keep only documents judged relevant.
     """
-    relevant_results = []
+    if not search_results:
+        return []
+
+    accept_score = _score_threshold("GRADER_SKIP_SCORE")
+    reject_score = _score_threshold("GRADER_REJECT_SCORE")
+
+    # The reranker score already measures relevance. Chunks far above or
+    # below the thresholds are decided without an LLM call; only the
+    # uncertain ones are graded. Both thresholds are off unless configured.
+    to_grade = []
+    verdicts: list[bool | None] = []
 
     for document, score in search_results:
-        is_relevant = grade_document(
-            question=question,
-            document=document,
-        )
+        if accept_score is not None and score >= accept_score:
+            verdicts.append(True)
+        elif reject_score is not None and score <= reject_score:
+            verdicts.append(False)
+        else:
+            verdicts.append(None)
+            to_grade.append(document)
 
+    if to_grade:
+        # Each grade is an independent LLM call, so run them concurrently.
+        # map() keeps the original (reranked) order.
+        with ThreadPoolExecutor(max_workers=len(to_grade)) as pool:
+            graded = iter(
+                pool.map(
+                    lambda document: grade_document(
+                        question=question,
+                        document=document,
+                    ),
+                    to_grade,
+                )
+            )
+        verdicts = [
+            next(graded) if verdict is None else verdict
+            for verdict in verdicts
+        ]
+
+    relevant_results = []
+
+    for (document, score), is_relevant in zip(search_results, verdicts):
         source = document.metadata.get(
             "source",
             "Unknown",

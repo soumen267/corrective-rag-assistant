@@ -3,7 +3,7 @@ import logging
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from conversation import ConversationHistory
-from llm import get_llm
+from llm import get_fast_llm
 from prompt_safety import wrap_untrusted
 
 logger = logging.getLogger(__name__)
@@ -66,7 +66,7 @@ Rewrite the latest question as a standalone search query.
 """.strip()
 
     try:
-        llm = get_llm()
+        llm = get_fast_llm()
 
         response = llm.invoke(
             [

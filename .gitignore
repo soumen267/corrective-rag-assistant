@@ -51,3 +51,5 @@ test_rag_project.py
 P0_PROGRESS.md
 docs
 DEPLOYMENT_AWS.md
+# RAGAS output
+eval/ragas_results.csv

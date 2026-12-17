@@ -23,7 +23,7 @@ import os
 from langchain_core.documents import Document
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from llm import get_llm
+from llm import get_fast_llm
 from prompt_safety import wrap_untrusted
 from rag import format_context
 
@@ -82,7 +82,7 @@ CLAIM:
 Does the SOURCE support the CLAIM? yes or no:
 """.strip()
 
-    response = get_llm().invoke(
+    response = get_fast_llm().invoke(
         [
             SystemMessage(content=SYSTEM_PROMPT),
             HumanMessage(content=user_prompt),

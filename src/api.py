@@ -1,3 +1,4 @@
+import asyncio
 import os
 import logging
 from hashlib import sha256
@@ -13,6 +14,12 @@ from database import Base, engine, SessionLocal
 import user_models
 import chat_models
 import document_models
+import feedback_models
+import audit
+import answer_cache
+from rag_graph import RAGAnswer
+import shutil
+from llm import get_model_id
 from contextlib import asynccontextmanager
 from fastapi import (
     FastAPI,
@@ -24,6 +31,7 @@ from pydantic import BaseModel, Field
 
 from conversation import ConversationHistory
 from bm25_search import clear_bm25_cache
+from vector_store import get_vector_store
 from knowledge_base import (
     delete_file_from_index,
     get_user_data_directory,
@@ -89,9 +97,23 @@ def validate_upload_content(file_path: Path, extension: str) -> None:
 
 
 
+def warm_up_models() -> None:
+    """Load the embedding model and reranker; never block startup on failure."""
+    try:
+        from embeddings import get_embedding_model
+        from reranker import get_reranker
+
+        get_embedding_model()
+        get_reranker()
+    except Exception:
+        logging.getLogger(__name__).exception("Model warm-up failed")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    # Load models now so the first user question is not slow.
+    await asyncio.to_thread(warm_up_models)
     yield
 
 
@@ -145,6 +167,8 @@ class ChatResponse(BaseModel):
     # True/False from the post-generation check; null when no answer was
     # generated from documents or the check is disabled.
     grounded: bool | None = None
+    # Id of the saved answer, used to attach feedback to it.
+    message_id: int | None = None
 
 
 class ClearSessionResponse(BaseModel):
@@ -232,8 +256,8 @@ def save_chat_exchange(
     owner: str,
     question: str,
     answer: str,
-) -> None:
-    """Persist one completed user/assistant exchange."""
+) -> int:
+    """Persist one completed user/assistant exchange; return the answer's id."""
     with SessionLocal() as db:
         db_session = db.scalar(
             select(chat_models.ChatSession).where(
@@ -248,21 +272,24 @@ def save_chat_exchange(
                 detail="Session not found.",
             )
 
-        db.add_all([
-            chat_models.ChatMessage(
-                session_id=session_id,
-                role="user",
-                content=question,
-            ),
-            chat_models.ChatMessage(
-                session_id=session_id,
-                role="assistant",
-                content=answer,
-            ),
-        ])
+        user_message = chat_models.ChatMessage(
+            session_id=session_id,
+            role="user",
+            content=question,
+        )
+        assistant_message = chat_models.ChatMessage(
+            session_id=session_id,
+            role="assistant",
+            content=answer,
+        )
+        # Added in order so the user message gets the lower id.
+        db.add(user_message)
+        db.flush()
+        db.add(assistant_message)
 
         db_session.updated_at = utc_now()
         db.commit()
+        return int(assistant_message.id)
 
 
 # ---------------------------------------------------------
@@ -352,15 +379,35 @@ def chat(
             current_user,
         )
 
-        answer, citations, grounded = run_graph(
-            question=question,
-            history=history,
-            owner_id=current_user,
-        )
+        # Only a question with no chat history is cached: a follow-up's
+        # meaning depends on the conversation.
+        cache_key = None
+        cached = None
+        if answer_cache.enabled() and not history.get_messages():
+            cache_key = answer_cache.make_key(
+                current_user, question, get_model_id()
+            )
+            cached = answer_cache.get(cache_key)
+
+        if cached is not None:
+            answer, citations, grounded = cached
+        else:
+            answer, citations, grounded = run_graph(
+                question=question,
+                history=history,
+                owner_id=current_user,
+            )
+            # A failed groundedness check is not worth repeating.
+            if cache_key is not None and grounded is not False:
+                answer_cache.put(
+                    cache_key,
+                    current_user,
+                    RAGAnswer(answer, citations, grounded),
+                )
 
         # Save only the newly completed exchange. Older messages remain
         # in MySQL, while only the latest 10 are loaded into RAG context.
-        save_chat_exchange(
+        message_id = save_chat_exchange(
             session_id=session_id,
             owner=current_user,
             question=question,
@@ -377,6 +424,17 @@ def chat(
             status_code=500,
             detail="Unable to process the question.",
         ) from exception
+
+    audit.record_event(
+        "chat",
+        current_user,
+        detail=(
+            f"grounded={grounded} sources={len(citations)}"
+            f"{' cached=True' if cached is not None else ''}"
+        ),
+        model_id=get_model_id(),
+        question=question,
+    )
 
     # Documents indexed before display names were stored carry the internal
     # file name; the registry knows the name the user uploaded.
@@ -408,7 +466,73 @@ def chat(
         answer=answer,
         sources=citation_responses,
         grounded=grounded,
+        message_id=message_id,
     )
+
+
+# ---------------------------------------------------------
+# Feedback
+# ---------------------------------------------------------
+
+
+class FeedbackRequest(BaseModel):
+    message_id: int
+    rating: str = Field(pattern="^(up|down)$")
+    comment: str | None = Field(default=None, max_length=500)
+
+
+@app.post("/feedback")
+def submit_feedback(
+    request: FeedbackRequest,
+    current_user: str = Depends(get_current_user),
+) -> dict:
+    """Record a thumbs up/down on one of the caller's own answers."""
+    with SessionLocal() as db:
+        message = db.get(chat_models.ChatMessage, request.message_id)
+        owner_session = (
+            db.scalar(
+                select(chat_models.ChatSession).where(
+                    chat_models.ChatSession.session_id == message.session_id,
+                    chat_models.ChatSession.owner_username == current_user,
+                )
+            )
+            if message is not None and message.role == "assistant"
+            else None
+        )
+
+        # A foreign or missing message gets the same answer, so ids can't be probed.
+        if owner_session is None:
+            raise HTTPException(status_code=404, detail="Answer not found.")
+
+        existing = db.scalar(
+            select(feedback_models.AnswerFeedback).where(
+                feedback_models.AnswerFeedback.username == current_user,
+                feedback_models.AnswerFeedback.message_id == request.message_id,
+            )
+        )
+        if existing is None:
+            db.add(
+                feedback_models.AnswerFeedback(
+                    username=current_user,
+                    session_id=message.session_id,
+                    message_id=request.message_id,
+                    rating=request.rating,
+                    comment=request.comment,
+                )
+            )
+        else:
+            existing.rating = request.rating
+            existing.comment = request.comment
+        db.commit()
+
+    if request.rating == "down":
+        # A bad answer must not be served again from the cache.
+        answer_cache.clear_owner(current_user)
+
+    audit.record_event(
+        "feedback", current_user, detail=f"message={request.message_id} {request.rating}"
+    )
+    return {"message": "Thank you for the feedback."}
 
 
 # ---------------------------------------------------------
@@ -447,10 +571,82 @@ def clear_session(
         db_session.updated_at = utc_now()
         db.commit()
 
+    audit.record_event("session_clear", current_user, detail=f"session={session_id}")
+
     return ClearSessionResponse(
         session_id=session_id,
         message="Conversation history cleared.",
     )
+
+
+# ---------------------------------------------------------
+# Account data
+# ---------------------------------------------------------
+
+
+@app.delete("/account/data")
+def delete_my_data(
+    confirm: bool = False,
+    current_user: str = Depends(get_current_user),
+) -> dict:
+    """Delete all of the caller's documents, indexes, chats and feedback.
+
+    The login account and the audit log are kept; the audit log records that
+    this deletion happened.
+    """
+    if not confirm:
+        raise HTTPException(
+            status_code=400,
+            detail="Pass confirm=true to delete all of your data.",
+        )
+
+    try:
+        # Index first: if it fails nothing else has been removed yet.
+        get_vector_store().delete(where={"owner_id": str(current_user)})
+        clear_bm25_cache(current_user)
+        answer_cache.clear_owner(current_user)
+
+        user_directory = get_user_data_directory(current_user)
+        if user_directory.exists():
+            shutil.rmtree(user_directory)
+
+        with SessionLocal() as db:
+            session_ids = db.scalars(
+                select(chat_models.ChatSession.session_id).where(
+                    chat_models.ChatSession.owner_username == current_user
+                )
+            ).all()
+            if session_ids:
+                db.execute(
+                    delete(chat_models.ChatMessage).where(
+                        chat_models.ChatMessage.session_id.in_(session_ids)
+                    )
+                )
+            db.execute(
+                delete(chat_models.ChatSession).where(
+                    chat_models.ChatSession.owner_username == current_user
+                )
+            )
+            db.execute(
+                delete(document_models.UserDocument).where(
+                    document_models.UserDocument.owner_username == current_user
+                )
+            )
+            db.execute(
+                delete(feedback_models.AnswerFeedback).where(
+                    feedback_models.AnswerFeedback.username == current_user
+                )
+            )
+            db.commit()
+    except Exception as exception:
+        logger.exception("Account data deletion failed")
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to delete your data.",
+        ) from exception
+
+    audit.record_event("data_delete", current_user)
+    return {"message": "All of your documents, chats and feedback were deleted."}
 
 
 # ---------------------------------------------------------
@@ -548,6 +744,9 @@ def upload_document(
                 existing_source = existing_document.stored_path
                 destination.unlink(missing_ok=True)
 
+                audit.record_event(
+                    "document_upload", current_user, detail=f"{safe_name} unchanged"
+                )
                 return DocumentUploadResponse(
                     file_name=safe_name,
                     source=existing_source,
@@ -614,6 +813,12 @@ def upload_document(
                         "New document version indexed, but old file cleanup failed: %s",
                         old_path,
                     )
+
+        audit.record_event(
+            "document_upload",
+            current_user,
+            detail=f"{safe_name} chunks={chunks_indexed}",
+        )
 
         return DocumentUploadResponse(
             file_name=safe_name,
@@ -742,6 +947,10 @@ def delete_document(
             status_code=500,
             detail="Unable to delete document.",
         ) from exception
+
+    audit.record_event(
+        "document_delete", current_user, detail=requested_path.name
+    )
 
     return DocumentDeleteResponse(
         source=stored_path.as_posix(),

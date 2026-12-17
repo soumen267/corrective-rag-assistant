@@ -3,7 +3,7 @@ from langchain_core.messages import (
     SystemMessage,
 )
 
-from llm import get_llm
+from llm import get_fast_llm
 
 
 def rewrite_for_retrieval(
@@ -44,7 +44,7 @@ Previous search query:
 Create a better retrieval query.
 """.strip()
 
-    llm = get_llm()
+    llm = get_fast_llm()
 
     response = llm.invoke(
         [

@@ -625,3 +625,37 @@ button {
     }
 
 }
+.ai-notice {
+    margin: 6px 0 0;
+    font-size: 12px;
+    text-align: center;
+    color: #6b7280;
+}
+
+.feedback {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.feedback-button {
+    border: 1px solid #d1d5db;
+    background: transparent;
+    border-radius: 6px;
+    padding: 2px 8px;
+    cursor: pointer;
+    font-size: 14px;
+    opacity: 0.7;
+}
+
+.feedback-button:hover,
+.feedback-button.selected {
+    opacity: 1;
+    border-color: #6b7280;
+}
+
+.feedback-status {
+    font-size: 12px;
+    color: #6b7280;
+}

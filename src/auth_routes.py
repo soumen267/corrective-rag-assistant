@@ -41,6 +41,7 @@ except ImportError:
         verify_password,
         hash_password,
     )
+    import audit
     from database import get_db
     from token_store import revoke_token
     from user_models import User
@@ -139,9 +140,11 @@ def login(
         password_valid = verify_password(payload.password, user.password_hash)
         if not user.is_active or not password_valid:
             _record_login_failure(client_key)
+            audit.record_event("login_failed", user.username)
             raise _invalid_login()
 
         _clear_login_failures(client_key)
+        audit.record_event("login_success", user.username)
         return TokenResponse(
             access_token=create_access_token(user.username, int(user.id)),
             expires_in=3600,
@@ -159,9 +162,11 @@ def login(
 
     if not (username_valid and password_valid):
         _record_login_failure(client_key)
+        audit.record_event("login_failed", payload.username)
         raise _invalid_login()
 
     _clear_login_failures(client_key)
+    audit.record_event("login_success", configured_username)
     return TokenResponse(
         access_token=create_access_token(configured_username),
         expires_in=3600,
@@ -222,6 +227,12 @@ def create_user(
     except ValueError as exc:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    audit.record_event(
+        "user_create",
+        current_username,
+        detail=f"created={user.username} role={user.role}",
+    )
 
     return {
         "message": "User created successfully.",

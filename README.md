@@ -22,10 +22,12 @@ setting. It has been deployed to an AWS EC2 server using Bedrock.
 - [The Problem and the Approach](#the-problem-and-the-approach)
 - [How a Question Is Answered](#how-a-question-is-answered)
 - [System Architecture](#system-architecture)
+- [Speed and Cost Controls](#speed-and-cost-controls)
 - [Retrieval Evaluation](#retrieval-evaluation)
 - [Engineering Decisions and Trade-offs](#engineering-decisions-and-trade-offs)
 - [Problems Found and What Changed](#problems-found-and-what-changed)
 - [Security](#security)
+- [AI Governance](#ai-governance)
 - [Testing](#testing)
 - [Deployment](#deployment-aws-with-amazon-bedrock)
 - [Run It Locally](#run-it-locally)
@@ -40,8 +42,10 @@ setting. It has been deployed to an AWS EC2 server using Bedrock.
 | **Answer controls** | Relevance grading, context-only prompt, structured citations, groundedness check |
 | **LLM** | Ollama (local) or Amazon Bedrock (cloud) |
 | **Backend** | FastAPI, SQLAlchemy and MySQL / MariaDB |
-| **Users** | JWT login, admin-created accounts, per-user document isolation, stored chat history |
-| **Quality** | 147 offline tests and a retrieval benchmark with 50 labelled questions |
+| **Users** | JWT login, admin-created accounts, per-user document isolation, stored chat history, answer feedback, delete-my-data |
+| **Speed** | Parallel chunk grading, optional reranker-score shortcuts, answer cache, startup model preload, per-step timing logs |
+| **Governance** | Audit log, AI-answer notice, data-handling and limitations page ([GOVERNANCE.md](GOVERNANCE.md)) |
+| **Quality** | 179 offline tests and a retrieval benchmark with 50 labelled questions |
 | **Delivery** | GitHub Actions tests, AWS deployment, optional deploy job, Dockerfile |
 
 ## The Problem and the Approach
@@ -91,7 +95,7 @@ default settings.
 | Embeddings | `sentence-transformers/all-MiniLM-L6-v2`, stored in Chroma |
 | Hybrid search | Up to 5 vector results (distance cutoff 0.9) and 5 BM25 results, fused with RRF (`k = 60`) |
 | Reranking | `cross-encoder/ms-marco-MiniLM-L-6-v2`; keeps the top 3 |
-| Grading | One LLM call per chunk; only relevant chunks reach the answer model |
+| Grading | One LLM call per chunk, run in parallel; only relevant chunks reach the answer model. Optional reranker-score thresholds decide clear cases without a call (see [Speed and Cost Controls](#speed-and-cost-controls)) |
 | Citations | File name, page, chunk ID, reranker score and excerpt. If the whole reply is the standard "not enough information" sentence, no sources are shown |
 
 **Groundedness check.** After generation, one more LLM call checks the answer
@@ -114,7 +118,7 @@ flowchart LR
     U[Browser: HTML, CSS, JavaScript] -->|REST with JWT| API[FastAPI]
     API --> AUTH[Authentication and ownership checks]
     API --> GRAPH[LangGraph RAG workflow]
-    API --> DB[(MySQL: users, sessions, documents, revoked tokens)]
+    API --> DB[(MySQL: users, sessions, documents, revoked tokens, audit log, feedback)]
     API --> FILES[(Per-user files)]
     API --> VEC[(Chroma vectors)]
     GRAPH --> VEC
@@ -126,6 +130,44 @@ flowchart LR
 
 Embeddings and reranking run inside the application in both modes. Only the
 language model changes.
+
+## Speed and Cost Controls
+
+Everything below is optional. With no settings added, the app behaves as before,
+except that chunk grading is parallel and the answer cache is on.
+
+| Control | What it does | Setting |
+|---|---|---|
+| Parallel grading | The per-chunk relevance calls run at the same time instead of one after another | always on |
+| Reranker-score shortcuts | A chunk scoring at or above the accept threshold is kept, and one at or below the reject threshold is dropped, both without an LLM call. Only the chunks in between are graded | `GRADER_SKIP_SCORE`, `GRADER_REJECT_SCORE` (off until set) |
+| Answer cache | A repeated question asked with **no chat history** is answered from memory. The key holds the user, the normalised question, the model and a fingerprint of the user's files, so a changed document or model never serves a stale answer. Follow-ups, answers that failed the groundedness check, and users' answers to each other are never cached. A thumbs-down or "Delete my data" clears the user's entries | `ANSWER_CACHE_TTL_SECONDS` (default `3600`, `0` turns it off), `ANSWER_CACHE_MAX` (default `256`) |
+| Client reuse | One model client is reused per set of settings instead of a new client for every call | always on |
+| Startup preload | The embedding model and reranker load when the server starts, so the first question is not slow | always on |
+| Per-step timing | Each workflow step logs `[TIMING] node=... seconds=...` at INFO level, which shows where a question spends its time | always on |
+| Two-model cascade | Rewriting, grading and the groundedness check use a fast model. Answers start on the fast model and are retried **once** on a larger model when the answer is flagged ungrounded, or declines although relevant chunks were found | `OLLAMA_FAST_MODEL` / `OLLAMA_LARGE_MODEL`, `BEDROCK_FAST_MODEL_ID` / `BEDROCK_LARGE_MODEL_ID`, `LLM_CASCADE=off` |
+
+The cache is held in server memory, so it is per process and is emptied on
+restart. The app runs one worker, so this is a single cache.
+
+**Measured on one machine (Ollama, `llama3.2`, CPU only, one PDF).** These are
+single runs, not a benchmark:
+
+| Question | Before | After |
+|---|---|---|
+| "Do Sanctum tokens expire by default?" (grading step) | 19.4 s | 0.8 s with both thresholds set to `5` and `-5` |
+| Same question, whole request | about 29 s | about 6 s |
+
+**What was not shown:**
+
+- The thresholds were chosen from five questions on one small PDF. Relevant
+  chunks scored 1.9 to 9.9 and unrelated questions scored below -10. Run the
+  benchmark with them on before relying on them.
+- The cascade is **not** recommended on a CPU-only machine. In a test with
+  `llama3.2` and `qwen2.5:7b`, a harder question took 300 seconds: the large model
+  alone took 153 seconds, and the 3B groundedness judge flagged the large model's
+  answer as ungrounded too, so the retry gained nothing. It is intended for
+  Bedrock, where a larger model costs seconds. That setup has not been measured.
+- The default Bedrock timings have not been measured at all.
 
 ## Retrieval Evaluation
 
@@ -165,8 +207,9 @@ measured on the 40 in-scope questions.
   multi-document question that vector search found. Reranking recovered it.
 - **Reranker scores separate in-scope from out-of-scope questions here.** The
   lowest in-scope top score is -3.78 and the highest out-of-scope score is -9.98
-  (ROC AUC 1.000). A score threshold could be a cheap filter before LLM grading.
-  It is not implemented yet.
+  (ROC AUC 1.000). A score threshold can be a cheap filter before LLM grading.
+  It is available as the optional `GRADER_SKIP_SCORE` and `GRADER_REJECT_SCORE`
+  settings, but it has not been scored on this benchmark yet.
 
 ### What these numbers do not prove
 
@@ -197,11 +240,14 @@ python src/evaluate_retrieval.py             # per-question results
 | Only one corrective retry | Bounds delay and cost | A question that needs more attempts is declined |
 | Ollama or Bedrock | Local development with Ollama, hosted model in the cloud | Models behave differently, so each needs its own testing |
 | Local embeddings and reranker | No per-call API fee | The server needs the memory and CPU to run them |
+| Optional score thresholds before LLM grading | The reranker score already separates clear matches from clear misses, and grading was the slowest step | Thresholds need tuning per corpus, and a wrong value can drop a useful chunk |
+| In-memory answer cache with no history | Repeats are instant and cannot leak across users or outlive a document change | Lost on restart; a repeated question gets the same answer until it expires |
 | Single server and local Chroma | Simple and inexpensive to run | One point of failure; does not scale horizontally |
 
 **LLM calls add up.** A typical first question with three chunks makes five calls:
 three to grade, one to answer and one to check. Follow-ups add a rewrite, and a
-corrective retry adds more.
+corrective retry adds more. Grading calls now run in parallel, which helps most on
+a hosted model. On a CPU-only Ollama they still queue behind each other.
 
 ## Problems Found and What Changed
 
@@ -211,6 +257,9 @@ corrective retry adds more.
 | With llama3.2 (3B), a longer rubric prompt judged every answer unsupported | Replaced it with a short yes/no fact-check prompt, which separated cases in manual checks |
 | On the deployed app, "Hello" was searched like a question | Messages that are only a greeting now get a fixed reply with no search or LLM call |
 | The model sometimes declined but still cited a source | Sources are removed when the whole reply is the standard decline sentence |
+| On CPU Ollama a question took about 29 seconds and grading was two thirds of it | Added parallel grading, optional score thresholds, and timing logs. Measured a drop to about 6 seconds on one question |
+| Repeating a question took as long as the first time, and answers differed | Differences came from chat history (it triggers a query rewrite). Added a cache for questions with no history. A repeat inside the same chat is deliberately not cached |
+| The status dot stayed "Offline" after a server restart | The health check ran once at page load. It now repeats every 30 seconds |
 
 ## Security
 
@@ -220,6 +269,7 @@ corrective retry adds more.
 - Documents isolated per user in both the filesystem and the vector store
 - Upload size and content checks, and path-traversal protection
 - Security response headers
+- An audit log of logins, chats, uploads, deletions and account creation
 - No AWS access keys in the code or configuration: the server uses an IAM role
 
 ### Prompt-injection defences
@@ -238,6 +288,23 @@ Uploaded documents can be controlled by an attacker and end up inside prompts, s
 These measures make attacks harder but **cannot guarantee** that a model obeys
 the rules. Tests verify the prompt structure, not model behaviour. Treat uploaded
 documents and model output as untrusted.
+
+## AI Governance
+
+[GOVERNANCE.md](GOVERNANCE.md) states the intended use, what is out of scope, where
+data goes (including that Bedrock mode sends document text to AWS), the controls
+in place, known limitations and the gaps. In the app:
+
+- A notice under the chat box says answers are AI-generated and can be wrong.
+- **Audit log** (`audit_log` table): user, action, time, model ID and a SHA-256
+  hash of the question. The question text itself is never stored there.
+- **Feedback:** every answer has a thumbs up/down, saved per answer.
+- **Delete my data:** one action removes the user's files, vector index, search
+  index, chats, document records, feedback and cached answers. The login account
+  and the audit log remain, and the log records that the deletion happened.
+
+Not yet built: a viewer for the audit log and feedback, full account deletion,
+personal-data checks on upload, cost limits and a formal risk review.
 
 ## Testing
 
@@ -258,6 +325,10 @@ SQLite replaces MySQL, so real data and `.env` are not touched.
 | Benchmark data | Expected sources exist, corpus coverage, no duplicate questions, metric functions |
 | Prompt safety | Forged tags escaped, invisible characters removed, safety rules present in prompts |
 | Workflow | Routing, retry limit, greetings, declined answers, citations, groundedness handling |
+| Grading shortcuts | Default grades every chunk, thresholds skip calls and keep order, bad values ignored |
+| Answer cache | Hits, per-user isolation, no caching of follow-ups, invalidation on document change or thumbs-down, expiry and size limit |
+| Audit, feedback, data deletion | Events written without question text, a failed audit write never breaks a request, ratings are per user, deleting one user's data leaves another's |
+| Model cascade | Model selection, escalation only once, blocking only after the large model failed |
 
 GitHub Actions runs the tests on pushes to `main`, pull requests and manual runs
 ([tests.yml](.github/workflows/tests.yml)).
@@ -396,6 +467,9 @@ cp .env.example .env        # Windows: copy .env.example .env
 | `LLM_PROVIDER` | no | `ollama` (default) or `bedrock` |
 | `BEDROCK_REGION`, `BEDROCK_MODEL_ID` | no | Defaults: `ap-southeast-2`, `apac.amazon.nova-lite-v1:0`. Credentials come from an IAM role or AWS CLI profile |
 | `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OLLAMA_TIMEOUT_SECONDS` | no | Defaults: `http://127.0.0.1:11434`, `llama3.2`, `120` |
+| `GRADER_SKIP_SCORE`, `GRADER_REJECT_SCORE` | no | Reranker-score thresholds that skip the grading call. Off when empty. See [Speed and Cost Controls](#speed-and-cost-controls) |
+| `ANSWER_CACHE_TTL_SECONDS`, `ANSWER_CACHE_MAX` | no | Answer cache lifetime (default `3600`, `0` turns it off) and size (default `256`) |
+| `OLLAMA_FAST_MODEL`, `OLLAMA_LARGE_MODEL`, `BEDROCK_FAST_MODEL_ID`, `BEDROCK_LARGE_MODEL_ID`, `LLM_CASCADE` | no | Two-model setup. Both default to the main model, which turns the cascade off |
 | `CORS_ALLOW_ORIGINS` | no | Comma-separated browser origins; default `http://127.0.0.1:5500,http://localhost:5500`. `*` is refused |
 | `RAG_EVAL_OWNER_ID` | only for `src/test_graph.py` | User whose knowledge base the manual script queries |
 
@@ -447,11 +521,13 @@ attempts per client per 15 minutes.
 | POST | `/auth/logout` | yes | Revoke the current token |
 | GET | `/auth/me` | yes | Current account |
 | POST | `/auth/users` | admin | Create a user |
-| POST | `/chat` | yes | Ask a question |
+| POST | `/chat` | yes | Ask a question. The reply includes a `message_id` for feedback |
+| POST | `/feedback` | yes | Rate one of your answers `up` or `down` |
 | GET | `/documents` | yes | List your documents |
 | POST | `/documents` | yes | Upload and index a document (max 10 MB) |
 | DELETE | `/documents` | yes | Delete a document and its chunks |
 | DELETE | `/sessions/{session_id}` | yes | Clear conversation history |
+| DELETE | `/account/data?confirm=true` | yes | Delete all of your documents, indexes, chats and feedback |
 
 ```bash
 # 1. Log in
@@ -479,6 +555,7 @@ corrective-rag-assistant/
 ├── screenshots/
 ├── Dockerfile               # Container image for the API
 ├── .env.example             # Configuration template
+├── GOVERNANCE.md            # Intended use, data handling, controls and gaps
 ├── reset_admin_password.py  # Creates the first admin password hash
 ├── requirements.txt
 └── requirements-dev.txt
@@ -491,7 +568,9 @@ corrective-rag-assistant/
 | `reranker.py`, `document_grader.py` | Reranking and relevance grading |
 | `query_rewriter.py`, `corrective_rewriter.py` | Follow-up and retry query rewriting |
 | `groundedness.py`, `citations.py` | Answer check and citations |
-| `llm.py` | Ollama or Bedrock selection |
+| `llm.py` | Ollama or Bedrock selection, fast and large model tiers |
+| `answer_cache.py` | In-memory cache for questions with no history |
+| `audit.py`, `feedback_models.py` | Audit log and answer feedback tables |
 | `prompt_safety.py` | Handling of untrusted text in prompts |
 | `api.py`, `auth.py`, `auth_routes.py` | API, login, tokens and user management |
 | `knowledge_base.py`, `vector_store.py` | Per-user document indexing |
@@ -504,7 +583,11 @@ corrective-rag-assistant/
 |---|---|
 | Answer quality is not measured | Build a labelled set for accuracy, faithfulness and the groundedness check |
 | The benchmark is small and written by one author | Add a harder, independently written question set |
-| Chunks are graded one at a time, which adds delay | Batch grading with structured output, and test a reranker-score pre-filter |
+| Grading is still one LLM call per uncertain chunk, and on CPU Ollama the parallel calls queue | Batch grading with structured output, and score the reranker thresholds on the benchmark |
+| The score thresholds were tuned on one small PDF | Tune and verify them on the 50-question set before enabling them in production |
+| The two-model cascade is slow on CPU and relies on a weak groundedness judge | Escalate only on declined answers, or use a stronger judge; measure it on Bedrock |
+| The answer cache is per process and lost on restart | Use shared storage such as Redis if more than one worker is run |
+| The audit log and feedback have no viewer or retention rule | Add an admin-only endpoint and a clean-up policy |
 | Responses are not streamed | Add streaming |
 | Rate limits are held in each process and reset on restart | Use shared storage such as Redis |
 | A document change clears the cached BM25 indexes for all users | Refresh only the affected user's index |

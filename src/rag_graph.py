@@ -1,4 +1,6 @@
+import logging
 import re
+import time
 from typing import NamedTuple, TypedDict
 
 from langchain_core.documents import Document
@@ -15,10 +17,29 @@ from groundedness import (
     groundedness_check_enabled,
 )
 
-from llm import get_llm
+from llm import cascade_active, get_fast_llm, get_llm
 from prompt_safety import UNTRUSTED_DATA_RULES, wrap_untrusted
 from query_rewriter import rewrite_query
 from rag import format_context, retrieve_documents
+
+logger = logging.getLogger(__name__)
+
+
+def timed(name: str, node):
+    """Log how long a graph node takes, to show where a question is slow."""
+
+    def wrapper(state):
+        start = time.perf_counter()
+        try:
+            return node(state)
+        finally:
+            logger.info(
+                "[TIMING] node=%s seconds=%.2f",
+                name,
+                time.perf_counter() - start,
+            )
+
+    return wrapper
 
 
 class RAGState(TypedDict):
@@ -48,6 +69,9 @@ class RAGState(TypedDict):
 
     retry_count: int
     max_retries: int
+
+    # True once the answer was regenerated with the large model.
+    escalated: bool
 
 
 def rewrite_query_node(
@@ -262,7 +286,10 @@ Current question:
 {question}
 """.strip()
 
-    llm = get_llm()
+    # With two models configured, the first attempt uses the fast one and
+    # a weak answer is retried once on the large one.
+    use_fast = cascade_active() and not state.get("escalated", False)
+    llm = get_fast_llm() if use_fast else get_llm()
 
     response = llm.invoke(
         [
@@ -298,6 +325,10 @@ def check_groundedness_node(
     print("\n[Graph: Groundedness]")
     print(f"grounded={grounded}")
 
+    if not grounded and can_escalate(state):
+        # Give the large model a chance before blocking or flagging.
+        return {"grounded": False}
+
     if not grounded and block_ungrounded_answers():
         return {
             "answer": FALLBACK_ANSWER,
@@ -306,6 +337,28 @@ def check_groundedness_node(
         }
 
     return {"grounded": grounded}
+
+
+def can_escalate(state: RAGState) -> bool:
+    return cascade_active() and not state.get("escalated", False)
+
+
+def route_after_groundedness(
+    state: RAGState,
+) -> str:
+    """Retry once on the large model when the fast model's answer is weak."""
+    if not can_escalate(state) or not state["documents"]:
+        return "citations"
+
+    weak = state["grounded"] is False or is_abstention(state["answer"])
+    return "escalate" if weak else "citations"
+
+
+def escalate_node(
+    state: RAGState,
+) -> dict:
+    print("\n[Graph: Escalate] retrying the answer with the large model")
+    return {"escalated": True}
 
 
 def is_abstention(answer: str) -> bool:
@@ -363,50 +416,25 @@ def greeting_node(
 def build_rag_graph():
     builder = StateGraph(RAGState)
 
-    builder.add_node(
-        "greeting",
-        greeting_node,
-    )
+    builder.add_node("greeting", timed("greeting", greeting_node))
 
-    builder.add_node(
-        "rewrite_query",
-        rewrite_query_node,
-    )
+    builder.add_node("rewrite_query", timed("rewrite_query", rewrite_query_node))
 
-    builder.add_node(
-        "retrieve",
-        retrieve_node,
-    )
+    builder.add_node("retrieve", timed("retrieve", retrieve_node))
 
-    builder.add_node(
-        "grade_documents",
-        grade_documents_node,
-    )
+    builder.add_node("grade_documents", timed("grade_documents", grade_documents_node))
 
-    builder.add_node(
-        "corrective_rewrite",
-        corrective_rewrite_node,
-    )
+    builder.add_node("corrective_rewrite", timed("corrective_rewrite", corrective_rewrite_node))
 
-    builder.add_node(
-        "fallback",
-        fallback_node,
-    )
+    builder.add_node("fallback", timed("fallback", fallback_node))
 
-    builder.add_node(
-        "generate",
-        generate_node,
-    )
+    builder.add_node("generate", timed("generate", generate_node))
 
-    builder.add_node(
-        "check_groundedness",
-        check_groundedness_node,
-    )
+    builder.add_node("check_groundedness", timed("check_groundedness", check_groundedness_node))
 
-    builder.add_node(
-        "citations",
-        citations_node,
-    )
+    builder.add_node("escalate", timed("escalate", escalate_node))
+
+    builder.add_node("citations", timed("citations", citations_node))
 
     builder.add_conditional_edges(
         START,
@@ -449,9 +477,18 @@ def build_rag_graph():
         "check_groundedness",
     )
 
-    builder.add_edge(
+    builder.add_conditional_edges(
         "check_groundedness",
-        "citations",
+        route_after_groundedness,
+        {
+            "escalate": "escalate",
+            "citations": "citations",
+        },
+    )
+
+    builder.add_edge(
+        "escalate",
+        "generate",
     )
 
     builder.add_edge(
@@ -494,6 +531,7 @@ def run_graph(
         "grounded": None,
         "retry_count": 0,
         "max_retries": 1,
+        "escalated": False,
     }
 
     result = rag_graph.invoke(

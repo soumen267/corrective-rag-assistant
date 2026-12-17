@@ -600,7 +600,8 @@ chatForm.addEventListener(
 
             addAssistantMessage(
                 data.answer,
-                data.sources
+                data.sources,
+                data.message_id
             );
 
         } catch (error) {
@@ -673,15 +674,95 @@ function addMessage(
 }
 
 
+function addFeedbackButtons(
+    wrapper,
+    messageId
+) {
+    const bar =
+        document.createElement("div");
+
+    bar.className = "feedback";
+
+    const status =
+        document.createElement("span");
+
+    status.className = "feedback-status";
+
+    [
+        ["up", "\u{1F44D}", "Good answer"],
+        ["down", "\u{1F44E}", "Bad answer"],
+    ].forEach(([rating, icon, label]) => {
+
+        const button =
+            document.createElement("button");
+
+        button.type = "button";
+        button.className = "feedback-button";
+        button.textContent = icon;
+        button.title = label;
+        button.setAttribute(
+            "aria-label",
+            label
+        );
+
+        button.addEventListener(
+            "click",
+            async () => {
+                try {
+                    await apiRequest(
+                        "/feedback",
+                        {
+                            method: "POST",
+                            headers: {
+                                "Content-Type":
+                                    "application/json",
+                            },
+                            body: JSON.stringify({
+                                message_id: messageId,
+                                rating: rating,
+                            }),
+                        }
+                    );
+
+                    bar.querySelectorAll("button")
+                        .forEach((b) =>
+                            b.classList.remove("selected")
+                        );
+
+                    button.classList.add("selected");
+                    status.textContent = "Thanks!";
+
+                } catch (error) {
+                    showError(error.message);
+                }
+            }
+        );
+
+        bar.appendChild(button);
+    });
+
+    bar.appendChild(status);
+    wrapper.appendChild(bar);
+}
+
+
 function addAssistantMessage(
     answer,
-    sources
+    sources,
+    messageId
 ) {
     const wrapper =
         addMessage(
             "assistant",
             answer
         );
+
+    if (messageId) {
+        addFeedbackButtons(
+            wrapper,
+            messageId
+        );
+    }
 
     if (
         !sources ||
@@ -880,6 +961,45 @@ function addLoadingMessage() {
 // Clear conversation
 // --------------------------------------------------
 
+const deleteDataButton =
+    document.getElementById(
+        "deleteDataButton"
+    );
+
+deleteDataButton.addEventListener(
+    "click",
+    async () => {
+
+        const confirmed = window.confirm(
+            "Delete ALL of your documents, chats and feedback? " +
+            "This cannot be undone."
+        );
+
+        if (!confirmed) {
+            return;
+        }
+
+        hideError();
+
+        try {
+            await apiRequest(
+                "/account/data?confirm=true",
+                {
+                    method: "DELETE",
+                }
+            );
+
+            sessionId = null;
+            resetChat();
+            await loadDocuments();
+
+        } catch (error) {
+            showError(error.message);
+        }
+    }
+);
+
+
 clearChatButton.addEventListener(
     "click",
     async () => {
@@ -1010,8 +1130,25 @@ refreshDocumentsButton.addEventListener(
 );
 
 
+const HEALTH_CHECK_INTERVAL_MS = 30000;
+
+
 async function initialize() {
     await checkHealth();
+
+    // Keep the status dot current, so a server restart does not leave
+    // a stale "Offline" until the page is reloaded.
+    setInterval(() => {
+        if (!document.hidden) {
+            checkHealth();
+        }
+    }, HEALTH_CHECK_INTERVAL_MS);
+
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) {
+            checkHealth();
+        }
+    });
 
     if (getToken()) {
         await startSession();
