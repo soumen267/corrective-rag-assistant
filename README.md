@@ -217,8 +217,8 @@ measured on the 40 in-scope questions.
 - The corpus and questions were written together, and most questions can be
   answered from one document. This inflates scores. With 40 in-scope questions,
   the small gaps between the last three rows are not statistically significant.
-- Only **retrieval** is measured. Answer accuracy, the LLM grader and the
-  groundedness check are not scored.
+- These numbers measure **retrieval** only. Answer quality has a small separate
+  check (below), and the LLM grader and the groundedness check are not scored.
 - The threshold finding rests on only 10 out-of-scope questions.
 
 ### Reproduce
@@ -228,6 +228,27 @@ python src/compare_retrieval.py              # full comparison report
 python src/compare_retrieval.py --markdown   # tables in Markdown
 python src/evaluate_retrieval.py             # per-question results
 ```
+
+### Answer quality (RAGAS)
+
+```bash
+pip install -r requirements-eval.txt         # not installed on the server
+python src/evaluate_ragas.py --limit 0       # Ollama must be running
+```
+
+[evaluate_ragas.py](src/evaluate_ragas.py) answers in-scope benchmark questions with
+the production graph and scores **faithfulness** and **answer relevancy**, fully
+locally. Declined answers make no claims, so they are listed and not scored. One
+run on 10 answered questions gave faithfulness 1.00 and answer relevancy 0.73
+(details in `eval/ragas_results.csv`).
+
+Do not read much into those numbers:
+
+- Ten questions is a small sample, and the default run uses only the first five.
+- The judge is a local `llama3.2` (3B), the same model family that writes the
+  answers. A weak judge tends to approve its own output, so 1.00 is likely
+  generous.
+- It is run by hand. No score is checked before a release.
 
 ## Engineering Decisions and Trade-offs
 
@@ -683,22 +704,23 @@ corrective-rag-assistant/
 
 | Current limitation | Next step |
 |---|---|
-| Answer quality is not measured | Build a labelled set for accuracy, faithfulness and the groundedness check |
+| Answer quality was scored once, on 10 answers, by a weak local judge that shares a model family with the generator, and by hand | Use a stronger, separate judge model, score the full in-scope set, and include the groundedness check |
 | The benchmark is small and written by one author | Add a harder, independently written question set |
+| No evaluation or red-team score can stop a deploy: CI runs mocked tests only | Run retrieval, RAGAS and a fixed red-team subset in CI, and fail the deploy under a threshold |
+| The groundedness judge gives one verdict for the whole answer and never sees the question | Check claim by claim, with a stronger model, and sample real traffic |
+| A red-team run on a 3B model showed 4 of 10 injections succeeding (forged tags, role hijack, a document link, and an injection in the question in flag mode) | Allow only listed URLs in answers, fence the question like the documents, try `INPUT_GUARD=block`, and repeat the run on Bedrock and a larger model |
 | Grading is still one LLM call per uncertain chunk, and on CPU Ollama the parallel calls queue | Batch grading with structured output, and score the reranker thresholds on the benchmark |
 | The score thresholds were tuned on one small PDF | Tune and verify them on the 50-question set before enabling them in production |
 | The two-model cascade is slow on CPU and relies on a weak groundedness judge | Escalate only on declined answers, or use a stronger judge; measure it on Bedrock |
-| The `/chat` limits are per process and reset on restart, and a cached answer still uses a slot | Use shared storage such as Redis, and add an AWS Budget alert |
-| A red-team run on a 3B model showed 4 of 10 injections succeeding (forged tags, role hijack, a document link, and an injection in the question in flag mode) | Fence the question and the retrieved text more strongly, try `INPUT_GUARD=block`, allow only URLs on an allow-list, and repeat the run on Bedrock and on a larger model |
-| The answer cache is per process and lost on restart | Use shared storage such as Redis if more than one worker is run |
-| The audit log and feedback have no viewer or retention rule | Add an admin-only endpoint and a clean-up policy |
+| Login limits, `/chat` limits and the answer cache live in one process and reset on restart. A cached answer also uses a `/chat` slot, and nothing caps total spend | Use shared storage such as Redis if more than one worker runs, and add an AWS Budget alert |
+| The audit log is thin (no trace ID, retry count, escalation or latency), graph steps use `print`, and the log and feedback have no viewer or retention rule | Add a trace ID, structured logs, a richer audit row, an admin-only viewer and a clean-up policy |
+| No personal-data checks on uploads, and "Delete my data" keeps the login account | Add an upload check or warning, and full account deletion |
 | Responses are not streamed | Add streaming |
-| Rate limits are held in each process and reset on restart | Use shared storage such as Redis |
 | A document change clears the cached BM25 indexes for all users | Refresh only the affected user's index |
 | Document and index updates are not fully transactional | Add background indexing with recovery |
 | The web app keeps the JWT in `sessionStorage` | Use an httpOnly cookie and a strict Content-Security-Policy |
 | Tests mock external services | Add integration tests with real MySQL, Chroma and an LLM |
-| Missing database migrations | Add Alembic |
+| Missing database migrations (new tables are created at startup) | Add Alembic |
 | Single server with no automatic rollback | Use managed storage, monitoring and safer releases |
 
 ## Tech Stack
