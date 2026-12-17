@@ -46,6 +46,9 @@ not allowed to process with a third-party AI service.
 | Unverifiable answers | Source citations on every answer |
 | Over-trust by users | Notice under the chat box that answers are AI-generated and can be wrong |
 | No record of who did what | Audit log table (`audit_log`): logins (success and failure), chats, uploads, deletions, session clears and account creation, with user, time, model ID and a hash of the question (never the question text) |
+| Injection phrasing in a question | Input guard: invisible characters removed, common patterns flagged and audited (blocking is optional) |
+| Prompt injection that succeeds, or a prompt or secret leak | Output guard: canary string, app-secret check, image and link removal, credential redaction; each action is audited |
+| One account running up cost | Per-user `/chat` limits (10 a minute and 200 a day by default, configurable); a rejected request is logged once a minute |
 | Wrong answers go unnoticed | Thumbs up/down on every answer, stored per answer for review |
 | Right to delete | "Delete my data" removes the user's files, vector index, BM25 index, chats, document records and feedback in one action (the login account and audit log remain) |
 | Quality drift | 50-question retrieval benchmark and RAGAS answer evaluation |
@@ -55,6 +58,7 @@ not allowed to process with a third-party AI service.
 - The model can still give a wrong or incomplete answer, including when the
   groundedness check passes. That check is performed by an LLM and is not a
   guarantee.
+- A red-team run against the default settings on a 3B local model got 4 of 10 poisoned-document or question injections through (see the README). Treat uploaded documents as untrusted.
 - Prompt-injection defences reduce risk; they cannot prove safety, especially
   with small local models.
 - Answers are only as good as the uploaded documents.
@@ -69,7 +73,7 @@ not allowed to process with a third-party AI service.
 | "Delete my data" keeps the login account | Add account deletion and a rule for old audit rows |
 | No automatic detection or redaction of personal data in uploads | Add a check or a warning at upload time |
 | No record of prompt and threshold changes | Keep a change log (the model ID is already recorded with each chat) |
-| No cost limits on Bedrock usage | Add AWS budgets and a per-user request cap |
+| Chat limits are per process and no AWS spending alert exists | Add an AWS Budget alert; use shared storage for limits if more than one worker runs |
 | No formal risk assessment | Review against a framework such as NIST AI RMF |
 
 ## Ownership

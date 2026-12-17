@@ -1,4 +1,5 @@
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 from langchain_core.documents import Document
@@ -13,6 +14,12 @@ from prompt_safety import wrap_untrusted
 
 RELEVANT = "relevant"
 NOT_RELEVANT = "not_relevant"
+
+
+def parse_relevance(reply: str) -> bool:
+    """Read the grader's verdict. "Relevant." counts; "not_relevant" does not."""
+    words = re.findall(r"[a-z_]+", str(reply).lower())
+    return bool(words) and words[0] == RELEVANT
 
 
 def grade_document(
@@ -65,11 +72,7 @@ Retrieved document:
         ]
     )
 
-    result = str(
-        response.content
-    ).strip().lower()
-
-    return result == RELEVANT
+    return parse_relevance(response.content)
 
 
 def _score_threshold(name: str) -> float | None:

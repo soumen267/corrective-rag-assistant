@@ -16,6 +16,8 @@ from collections import OrderedDict
 from hashlib import sha256
 from threading import Lock
 
+import input_guard
+import output_guard
 from bm25_search import _directory_fingerprint
 from knowledge_base import get_user_data_directory
 
@@ -52,8 +54,11 @@ def normalize_question(question: str) -> str:
 
 def make_key(owner_id: str, question: str, model_id: str) -> str:
     fingerprint = _directory_fingerprint(get_user_data_directory(owner_id))
+    # The guard settings change what a question returns (a refusal, a cleaned
+    # answer), so a cached answer must not outlive a change to them.
+    guards = f"{input_guard.mode()}|{output_guard.enabled()}"
     raw = "\x1f".join(
-        [owner_id, normalize_question(question), model_id, repr(fingerprint)]
+        [owner_id, normalize_question(question), model_id, guards, repr(fingerprint)]
     )
     return sha256(raw.encode("utf-8")).hexdigest()
 

@@ -17,6 +17,7 @@ import document_models
 import feedback_models
 import audit
 import answer_cache
+import chat_limits
 from rag_graph import RAGAnswer
 import shutil
 from llm import get_model_id
@@ -371,6 +372,23 @@ def chat(
         raise HTTPException(
             status_code=422,
             detail="Question cannot be empty.",
+        )
+
+    rejected = chat_limits.check_and_record(current_user)
+    if rejected is not None:
+        reason, retry_after = rejected
+        if chat_limits.should_audit(current_user):
+            audit.record_event(
+                "chat_rate_limited", current_user, detail=f"limit={reason}"
+            )
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                "Daily question limit reached. Please try again later."
+                if reason == "daily"
+                else "Too many questions in a short time. Please wait a moment."
+            ),
+            headers={"Retry-After": str(retry_after)},
         )
 
     try:

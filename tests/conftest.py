@@ -140,7 +140,10 @@ def auth_headers(client, make_user):
 def _fresh_answer_cache():
     """The answer cache is process-wide; keep tests independent."""
     import answer_cache
+    import chat_limits
 
     answer_cache.clear_all()
+    chat_limits.clear_all()
     yield
     answer_cache.clear_all()
+    chat_limits.clear_all()

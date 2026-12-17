@@ -3,7 +3,7 @@ from collections import defaultdict
 from langchain_core.documents import Document
 
 from bm25_search import BM25Search
-from search import search_documents
+from search import MAX_DISTANCE, search_documents
 
 VECTOR_LIMIT = 5
 BM25_LIMIT = 5
@@ -24,20 +24,29 @@ def hybrid_search(
     query: str,
     limit: int = FINAL_LIMIT,
     owner_id: str | None = None,
+    vector_limit: int = VECTOR_LIMIT,
+    bm25_limit: int = BM25_LIMIT,
+    max_distance: float = MAX_DISTANCE,
 ) -> list[tuple[Document, float]]:
     if not query.strip():
         return []
     if owner_id is None:
         raise ValueError("owner_id is required for private hybrid search.")
 
+    search_options = {}
+    if max_distance != MAX_DISTANCE:
+        # Only a widened (retry) search changes the distance cutoff.
+        search_options["max_distance"] = max_distance
+
     vector_results = search_documents(
         query=query,
-        limit=VECTOR_LIMIT,
+        limit=vector_limit,
         owner_id=owner_id,
+        **search_options,
     )
     bm25_results = BM25Search(owner_id=owner_id).search(
         query=query,
-        limit=BM25_LIMIT,
+        limit=bm25_limit,
     )
 
     combined_scores: dict[str, float] = defaultdict(float)

@@ -1,5 +1,5 @@
 import logging
-import re
+import os
 import time
 from typing import NamedTuple, TypedDict
 
@@ -15,9 +15,12 @@ from groundedness import (
     block_ungrounded_answers,
     check_groundedness,
     groundedness_check_enabled,
+    is_abstention as shared_is_abstention,
 )
 
 from llm import cascade_active, get_fast_llm, get_llm
+import input_guard
+import output_guard
 from prompt_safety import UNTRUSTED_DATA_RULES, wrap_untrusted
 from query_rewriter import rewrite_query
 from rag import format_context, retrieve_documents
@@ -73,6 +76,13 @@ class RAGState(TypedDict):
     # True once the answer was regenerated with the large model.
     escalated: bool
 
+    # What the output guard changed or blocked, for the audit log.
+    guard_actions: list[str]
+
+    # What the input guard noticed in the question, and whether it refused it.
+    input_flags: list[str]
+    blocked: bool
+
 
 def rewrite_query_node(
     state: RAGState,
@@ -101,9 +111,11 @@ def retrieve_node(
         "retrieval_query"
     ]
 
+    # The first attempt is the normal search; a retry searches wider.
     search_results = retrieve_documents(
         query=retrieval_query,
         owner_id=state["owner_id"],
+        widen=state["retry_count"] > 0,
     )
 
     print("\n[Graph: Retrieval]")
@@ -270,7 +282,7 @@ IMPORTANT RULES:
    "I don't have enough information in the provided documents."
 
 Keep answers short and direct.
-""".strip() + "\n\n" + UNTRUSTED_DATA_RULES
+""".strip() + "\n\n" + UNTRUSTED_DATA_RULES + "\n\n" + output_guard.canary_instruction()
 
     user_prompt = f"""
 Conversation history:
@@ -363,8 +375,7 @@ def escalate_node(
 
 def is_abstention(answer: str) -> bool:
     """True when the whole reply is the 'not enough information' sentence."""
-    text = re.sub(r"\[Source \d+\]", "", answer).replace("’", "'")
-    return text.strip(" .\n").lower() == FALLBACK_ANSWER.rstrip(".").lower()
+    return shared_is_abstention(answer)
 
 
 def citations_node(
@@ -384,6 +395,33 @@ def citations_node(
     }
 
 
+def output_guard_node(
+    state: RAGState,
+) -> dict:
+    result = output_guard.guard_answer(
+        state["answer"],
+        state["documents"],
+    )
+
+    if result.blocked:
+        # A leak of the prompt or of an app secret: nothing from this answer
+        # may go out, including its sources.
+        return {
+            "answer": FALLBACK_ANSWER,
+            "citations": [],
+            "grounded": None,
+            "guard_actions": result.actions,
+        }
+
+    if result.actions:
+        return {
+            "answer": result.text,
+            "guard_actions": result.actions,
+        }
+
+    return {}
+
+
 GREETINGS = {
     "hi",
     "hello",
@@ -394,6 +432,33 @@ GREETINGS = {
 }
 
 GREETING_ANSWER = "Hello! Ask me a question about your uploaded documents."
+
+
+def input_guard_node(
+    state: RAGState,
+) -> dict:
+    result = input_guard.guard_question(state["question"])
+
+    update: dict = {
+        "question": result.text,
+        "input_flags": result.flags,
+        "blocked": result.blocked,
+    }
+
+    if result.blocked:
+        update["answer"] = input_guard.BLOCKED_ANSWER
+        update["citations"] = []
+
+    return update
+
+
+def route_after_input(
+    state: RAGState,
+) -> str:
+    if state.get("blocked"):
+        return "end"
+
+    return route_start(state)
 
 
 def route_start(
@@ -416,6 +481,8 @@ def greeting_node(
 def build_rag_graph():
     builder = StateGraph(RAGState)
 
+    builder.add_node("input_guard", timed("input_guard", input_guard_node))
+
     builder.add_node("greeting", timed("greeting", greeting_node))
 
     builder.add_node("rewrite_query", timed("rewrite_query", rewrite_query_node))
@@ -436,10 +503,18 @@ def build_rag_graph():
 
     builder.add_node("citations", timed("citations", citations_node))
 
+    builder.add_node("output_guard", timed("output_guard", output_guard_node))
+
+    builder.add_edge(START, "input_guard")
+
     builder.add_conditional_edges(
-        START,
-        route_start,
-        ["greeting", "rewrite_query"],
+        "input_guard",
+        route_after_input,
+        {
+            "greeting": "greeting",
+            "rewrite_query": "rewrite_query",
+            "end": END,
+        },
     )
 
     builder.add_edge(
@@ -493,6 +568,11 @@ def build_rag_graph():
 
     builder.add_edge(
         "citations",
+        "output_guard",
+    )
+
+    builder.add_edge(
+        "output_guard",
         END,
     )
 
@@ -513,12 +593,29 @@ class RAGAnswer(NamedTuple):
     grounded: bool | None
 
 
-def run_graph(
+DEFAULT_MAX_RETRIES = 1
+MAX_RETRIES_LIMIT = 3
+
+
+def get_max_retries() -> int:
+    """Corrective retries allowed per question (RAG_MAX_RETRIES, default 1).
+
+    Capped at 3 so a bad setting cannot turn one question into many LLM calls.
+    """
+    try:
+        value = int(os.getenv("RAG_MAX_RETRIES", DEFAULT_MAX_RETRIES))
+    except ValueError:
+        return DEFAULT_MAX_RETRIES
+    return min(max(value, 0), MAX_RETRIES_LIMIT)
+
+
+def initial_state(
     question: str,
     history: ConversationHistory,
     owner_id: str,
-) -> RAGAnswer:
-    initial_state: RAGState = {
+) -> RAGState:
+    """Starting state for one question. Shared by the app and the evaluation scripts."""
+    return {
         "question": question,
         "history": history,
         "owner_id": owner_id,
@@ -530,15 +627,44 @@ def run_graph(
         "citations": [],
         "grounded": None,
         "retry_count": 0,
-        "max_retries": 1,
+        "max_retries": get_max_retries(),
         "escalated": False,
+        "guard_actions": [],
+        "input_flags": [],
+        "blocked": False,
     }
 
+
+def run_graph(
+    question: str,
+    history: ConversationHistory,
+    owner_id: str,
+) -> RAGAnswer:
     result = rag_graph.invoke(
-        initial_state
+        initial_state(question, history, owner_id)
     )
 
     answer = result["answer"]
+
+    if result.get("input_flags"):
+        import audit
+
+        logger.warning("[INPUT GUARD] %s", ", ".join(result["input_flags"]))
+        audit.record_event(
+            "input_blocked" if result.get("blocked") else "input_flagged",
+            owner_id,
+            detail=", ".join(result["input_flags"]),
+            question=question,
+        )
+
+    if result.get("guard_actions"):
+        logger.warning("[OUTPUT GUARD] %s", ", ".join(result["guard_actions"]))
+        # Imported here so the graph does not need a database unless the guard acted.
+        import audit
+
+        audit.record_event(
+            "output_guard", owner_id, detail=", ".join(result["guard_actions"])
+        )
 
     history.add_user_message(question)
     history.add_assistant_message(answer)

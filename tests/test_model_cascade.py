@@ -73,7 +73,7 @@ def cascade(monkeypatch, clean_env):
     monkeypatch.setattr(rag_graph, "get_fast_llm", lambda: state.fast)
     monkeypatch.setattr(rag_graph, "get_llm", lambda: state.large)
     monkeypatch.setattr(rag_graph, "rewrite_query", lambda question, history: question)
-    monkeypatch.setattr(rag_graph, "retrieve_documents", lambda query, owner_id: [make_result()])
+    monkeypatch.setattr(rag_graph, "retrieve_documents", lambda query, owner_id, widen=False: [make_result()])
     monkeypatch.setattr(rag_graph, "grade_documents", lambda question, search_results: search_results)
     monkeypatch.setattr(
         rag_graph, "check_groundedness", lambda answer, documents: state.verdicts.pop(0)

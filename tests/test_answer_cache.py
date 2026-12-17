@@ -136,3 +136,14 @@ def test_cache_hit_is_audited(client, auth_headers, monkeypatch, sqlite_session_
     with sqlite_session_factory() as db:
         details = [r.detail for r in db.scalars(select(audit.AuditLog)) if r.action == "chat"]
     assert "cached=True" not in details[0] and "cached=True" in details[1]
+
+
+def test_changing_the_input_guard_mode_changes_the_cache_key(monkeypatch, tmp_path):
+    import knowledge_base
+
+    monkeypatch.setattr(knowledge_base, "DATA_DIRECTORY", tmp_path / "data")
+    monkeypatch.delenv("INPUT_GUARD", raising=False)
+    flag_key = answer_cache.make_key("alice", "Q?", "m")
+    monkeypatch.setenv("INPUT_GUARD", "block")
+
+    assert answer_cache.make_key("alice", "Q?", "m") != flag_key

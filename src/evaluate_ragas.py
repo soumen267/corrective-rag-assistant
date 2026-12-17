@@ -41,29 +41,14 @@ from ragas.run_config import RunConfig  # noqa: E402
 from conversation import ConversationHistory  # noqa: E402
 from embeddings import get_embedding_model  # noqa: E402
 from eval_env import PROJECT_ROOT, isolated_eval_index, load_questions  # noqa: E402
-from rag_graph import FALLBACK_ANSWER, rag_graph  # noqa: E402
+from rag_graph import FALLBACK_ANSWER, initial_state, rag_graph  # noqa: E402
 
 RESULTS_FILE = PROJECT_ROOT / "eval" / "ragas_results.csv"
 
 
 def answer_question(question: str, owner_id: str) -> dict:
     """Run the production graph and keep the chunks the answer was built from."""
-    return rag_graph.invoke(
-        {
-            "question": question,
-            "history": ConversationHistory(),
-            "owner_id": owner_id,
-            "retrieval_query": "",
-            "search_results": [],
-            "relevant_results": [],
-            "documents": [],
-            "answer": "",
-            "citations": [],
-            "grounded": None,
-            "retry_count": 0,
-            "max_retries": 1,
-        }
-    )
+    return rag_graph.invoke(initial_state(question, ConversationHistory(), owner_id))
 
 
 def collect_samples(cases: list[dict]) -> tuple[list[dict], list[str]]:

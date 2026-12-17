@@ -22,6 +22,14 @@ load_dotenv()
 CANDIDATE_LIMIT = 10
 FINAL_LIMIT = 3
 
+# A retry searches wider than the first attempt instead of repeating it:
+# more candidates from each search, no vector distance cutoff (the cutoff
+# caused most of the vector-search misses in the benchmark), and more chunks
+# kept after reranking.
+WIDE_SEARCH_LIMIT = 10
+WIDE_CANDIDATE_LIMIT = 20
+WIDE_FINAL_LIMIT = 5
+
 
 def format_context(
     documents: list[Document],
@@ -116,16 +124,30 @@ def print_retrieval_debug(
 def retrieve_documents(
     query: str,
     owner_id: str,
+    widen: bool = False,
 ) -> list[tuple[Document, float]]:
     """
     Retrieve candidate documents using hybrid search,
     then rerank them using the cross-encoder.
+
+    `widen=True` is used on a retry: a larger candidate pool, no vector
+    distance cutoff and more chunks kept after reranking.
     """
-    hybrid_results = hybrid_search(
-        query=query,
-        limit=CANDIDATE_LIMIT,
-        owner_id=owner_id,
-    )
+    if widen:
+        hybrid_results = hybrid_search(
+            query=query,
+            limit=WIDE_CANDIDATE_LIMIT,
+            owner_id=owner_id,
+            vector_limit=WIDE_SEARCH_LIMIT,
+            bm25_limit=WIDE_SEARCH_LIMIT,
+            max_distance=float("inf"),
+        )
+    else:
+        hybrid_results = hybrid_search(
+            query=query,
+            limit=CANDIDATE_LIMIT,
+            owner_id=owner_id,
+        )
 
     candidate_documents = [
         document
@@ -138,7 +160,7 @@ def retrieve_documents(
     return rerank_documents(
         query=query,
         documents=candidate_documents,
-        limit=FINAL_LIMIT,
+        limit=WIDE_FINAL_LIMIT if widen else FINAL_LIMIT,
     )
 
 

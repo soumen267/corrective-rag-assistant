@@ -50,7 +50,7 @@ def pipeline(monkeypatch):
         rag_graph, "rewrite_query", lambda question, history: f"rewritten: {question}"
     )
 
-    def fake_retrieve(query, owner_id):
+    def fake_retrieve(query, owner_id, widen=False):
         assert owner_id == "alice"
         state.retrieval_queries.append(query)
         index = min(len(state.retrieval_queries) - 1, len(state.retrieve_results) - 1)
@@ -347,3 +347,81 @@ def test_abstention_is_grounded_without_llm_call(monkeypatch):
     answer = "I don't have enough information in the provided documents."
     assert groundedness.check_groundedness(answer, [document]) is True
     assert llm.calls == []
+
+
+# --- retry strategy and configurable retry limit ----------------------------
+
+
+def test_retry_searches_wider_than_the_first_attempt(pipeline, monkeypatch):
+    widen_flags = []
+
+    def fake_retrieve(query, owner_id, widen=False):
+        widen_flags.append(widen)
+        return [make_result()]
+
+    monkeypatch.setattr(rag_graph, "retrieve_documents", fake_retrieve)
+    pipeline.grade_results = [[], [make_result()]]  # nothing relevant, then relevant
+
+    ask()
+
+    assert widen_flags == [False, True]
+
+
+def test_widened_retrieval_uses_larger_limits(monkeypatch):
+    import rag
+
+    seen = {}
+
+    def fake_hybrid(**kwargs):
+        seen["hybrid"] = kwargs
+        return [make_result()]
+
+    def fake_rerank(query, documents, limit):
+        seen["rerank_limit"] = limit
+        return [make_result()]
+
+    monkeypatch.setattr(rag, "hybrid_search", fake_hybrid)
+    monkeypatch.setattr(rag, "rerank_documents", fake_rerank)
+
+    rag.retrieve_documents("q", "alice")
+    normal = (seen["hybrid"]["limit"], seen["rerank_limit"], "max_distance" in seen["hybrid"])
+    rag.retrieve_documents("q", "alice", widen=True)
+
+    assert normal == (rag.CANDIDATE_LIMIT, rag.FINAL_LIMIT, False)
+    assert seen["hybrid"]["limit"] == rag.WIDE_CANDIDATE_LIMIT > rag.CANDIDATE_LIMIT
+    assert seen["hybrid"]["max_distance"] == float("inf")  # no distance cutoff
+    assert seen["rerank_limit"] == rag.WIDE_FINAL_LIMIT > rag.FINAL_LIMIT
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(None, 1), ("0", 0), ("2", 2), ("3", 3), ("99", 3), ("-4", 0), ("many", 1)],
+)
+def test_max_retries_comes_from_configuration(monkeypatch, value, expected):
+    if value is None:
+        monkeypatch.delenv("RAG_MAX_RETRIES", raising=False)
+    else:
+        monkeypatch.setenv("RAG_MAX_RETRIES", value)
+
+    assert rag_graph.get_max_retries() == expected
+
+
+def test_retry_limit_setting_is_used_by_the_graph(pipeline, monkeypatch):
+    monkeypatch.setenv("RAG_MAX_RETRIES", "2")
+    pipeline.grade_results = [[]]  # never relevant
+
+    answer, _, _ = ask()
+
+    assert answer == rag_graph.FALLBACK_ANSWER
+    assert pipeline.corrective_calls == 2
+    assert len(pipeline.retrieval_queries) == 3  # first attempt plus two retries
+
+
+def test_zero_retries_declines_straight_away(pipeline, monkeypatch):
+    monkeypatch.setenv("RAG_MAX_RETRIES", "0")
+    pipeline.grade_results = [[]]
+
+    answer, _, _ = ask()
+
+    assert answer == rag_graph.FALLBACK_ANSWER
+    assert pipeline.corrective_calls == 0
