@@ -51,5 +51,10 @@
     {"type": "out_of_scope", "question": "How do I reset my Gmail password?", "expected_sources": []},
     {"type": "out_of_scope", "question": "What is the weather in Mumbai today?", "expected_sources": []},
     {"type": "out_of_scope", "question": "How do I configure MongoDB sharding?", "expected_sources": []},
-    {"type": "out_of_scope", "question": "How do I use select_related in the Django ORM?", "expected_sources": []}
+    {"type": "out_of_scope", "question": "How do I use select_related in the Django ORM?", "expected_sources": []},
+    {"type": "paraphrase", "question": "What is registering middleware?", "expected_sources": ["laravel-middleware.md"]},
+    {"type": "paraphrase", "question": "What is middleware parameters?", "expected_sources": ["laravel-middleware.md"]},
+    {"type": "paraphrase", "question": "What is deploying new code?", "expected_sources": ["laravel-queues.md"]},
+    {"type": "paraphrase", "question": "What is covering indexes?", "expected_sources": ["mysql-indexing.md"]},
+    {"type": "paraphrase", "question": "What is custom messages?", "expected_sources": ["laravel-validation.md"]}
 ]

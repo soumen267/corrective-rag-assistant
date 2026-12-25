@@ -145,7 +145,7 @@ def grade_documents(
         print(
             "[Document Grader] "
             f"{'RELEVANT' if is_relevant else 'NOT RELEVANT'} "
-            f"source={source}"
+            f"score={score:.2f} source={source}"
         )
 
         if is_relevant:

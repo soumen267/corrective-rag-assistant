@@ -1,6 +1,7 @@
 import asyncio
 import os
 import logging
+import time
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
@@ -17,6 +18,7 @@ import document_models
 import feedback_models
 import audit
 import answer_cache
+import request_context
 import chat_limits
 from rag_graph import RAGAnswer
 import shutil
@@ -43,6 +45,13 @@ from load_documents import SUPPORTED_EXTENSIONS
 from rag_graph import run_graph
 
 from fastapi.middleware.cors import CORSMiddleware
+
+# Show the app's own INFO logs (for example [TIMING] lines) next to uvicorn's.
+# No effect when a handler is already configured (pytest, other launchers).
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+)
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +136,29 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(auth_router)
+
+
+@app.middleware("http")
+async def log_request_timing(request, call_next):
+    """Give each request an ID and log its total time. Never logs the body."""
+    request_id = uuid4().hex[:12]
+    request_context.request_id_var.set(request_id)
+    start = time.perf_counter()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        response.headers["X-Request-ID"] = request_id
+        return response
+    finally:
+        logger.info(
+            "[REQUEST] id=%s method=%s path=%s status=%s seconds=%.2f",
+            request_id,
+            request.method,
+            request.url.path,
+            status,
+            time.perf_counter() - start,
+        )
 
 
 @app.middleware("http")
@@ -391,6 +423,8 @@ def chat(
             headers={"Retry-After": str(retry_after)},
         )
 
+    chat_started = time.perf_counter()
+
     try:
         session_id, history = get_or_create_session(
             request.session_id,
@@ -449,6 +483,8 @@ def chat(
         detail=(
             f"grounded={grounded} sources={len(citations)}"
             f"{' cached=True' if cached is not None else ''}"
+            f" seconds={time.perf_counter() - chat_started:.2f}"
+            f" request_id={request_context.get_request_id()}"
         ),
         model_id=get_model_id(),
         question=question,

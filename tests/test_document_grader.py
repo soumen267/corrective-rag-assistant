@@ -48,3 +48,11 @@ def test_empty_and_bad_threshold(monkeypatch):
     calls = _count_calls(monkeypatch)
     document_grader.grade_documents("q", _results(9))
     assert len(calls) == 1
+
+
+def test_verdict_log_shows_reranker_score(monkeypatch, capsys):
+    monkeypatch.delenv("GRADER_SKIP_SCORE", raising=False)
+    monkeypatch.delenv("GRADER_REJECT_SCORE", raising=False)
+    _count_calls(monkeypatch, verdict=False)
+    document_grader.grade_documents("q", _results(-0.4))
+    assert "NOT RELEVANT score=-0.40" in capsys.readouterr().out
