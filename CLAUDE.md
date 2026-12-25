@@ -37,6 +37,7 @@ Evaluation (needs `requirements-eval.txt`; the benchmark uses a temp store and n
 | `tests/` | Offline pytest suite (`pytest.ini` sets `testpaths = tests`) |
 | `eval/` | Benchmark corpus, 50 labelled questions, red-team cases |
 | `frontend/` | Static web app |
+| `guides/` | Detailed documentation linked from the README |
 | `deploy/`, `Dockerfile` | Server update script and container build |
 | `GOVERNANCE.md` | Data handling, AI-answer notice, limitations |
 
@@ -50,7 +51,7 @@ Root-level `test_auth_flow.py` and `test_rag_project.py` are older scripts outsi
 - **Don't log or audit question text.** The audit log records events without question content; a failed audit write must never break a request.
 - **Secrets.** `.env` is local and must never be committed or printed. Add new settings to `.env.example` and the README's configuration section. No AWS keys in env files; use an IAM role or CLI profile.
 - **Single worker assumption.** Login throttling, `/chat` limits and the answer cache are in-process. Anything that needs cross-process state is a plan item (Redis), not a quiet change.
-- **Behaviour changes need tests**, and README numbers (test count, benchmark results) should be updated if they change.
+- **Behaviour changes need tests**, and README and `guides/` numbers (test count, benchmark results) should be updated if they change.
 - **Keep new LLM-call steps optional/configurable** via env settings, with the default preserving current behaviour.
 
 ## Working agreements
