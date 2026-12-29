@@ -11,6 +11,7 @@ from langchain_core.runnables.config import ContextThreadPoolExecutor
 
 from llm import get_fast_llm
 from prompt_safety import wrap_untrusted
+from verdicts import RelevanceVerdict, structured_verdict
 
 
 logger = logging.getLogger(__name__)
@@ -64,16 +65,20 @@ Retrieved document:
 
     llm = get_fast_llm()
 
-    response = llm.invoke(
-        [
-            SystemMessage(
-                content=system_prompt,
-            ),
-            HumanMessage(
-                content=user_prompt,
-            ),
-        ]
-    )
+    messages = [
+        SystemMessage(
+            content=system_prompt,
+        ),
+        HumanMessage(
+            content=user_prompt,
+        ),
+    ]
+
+    verdict = structured_verdict(llm, messages, RelevanceVerdict)
+    if verdict is not None:
+        return verdict.relevant
+
+    response = llm.invoke(messages)
 
     return parse_relevance(response.content)
 

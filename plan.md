@@ -5,7 +5,7 @@ Roadmap for the Corrective RAG Assistant. Derived from [guides/limitations.md](g
 ## Current state
 
 - Hybrid retrieval, corrective retry, grading, groundedness check, citations, input/output guards, audit log, feedback, answer cache, model cascade: **done**
-- 309 offline tests, 55-question retrieval benchmark (hybrid + rerank: Hit@3 100%), red-team suite
+- 316 offline tests, 55-question retrieval benchmark (hybrid + rerank: Hit@3 100%), red-team suite
 - Deployed to AWS EC2 with Bedrock; GitHub Actions runs tests and an optional deploy job
 
 ## Phase 1: Quality gates (highest value)
@@ -44,6 +44,8 @@ Goal: a bad change can't ship unnoticed.
 - [ ] Upload check or warning for personal data
 - [x] Refresh only the affected user's BM25 index on document change
 - [ ] Background indexing with recovery so document and index updates are transactional
+- [x] Optional Pydantic verdicts for the grader and groundedness check (`RAG_STRUCTURED_VERDICTS`)
+- [ ] Compare structured and one-word verdicts on a real model before turning it on
 - [ ] Batch grading with structured output to cut per-chunk LLM calls
 
 ## Phase 5: Hardening and delivery

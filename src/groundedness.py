@@ -27,6 +27,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from llm import get_fast_llm
 from prompt_safety import wrap_untrusted
 from rag import format_context
+from verdicts import GroundednessVerdict, structured_verdict
 
 # Small local models (llama3.2 3B) answered "not_grounded" to everything with
 # a longer rubric-style prompt. A short yes/no fact-check framing separated
@@ -107,11 +108,16 @@ CLAIM:
 Does the SOURCE support the CLAIM? yes or no:
 """.strip()
 
-    response = get_fast_llm().invoke(
-        [
-            SystemMessage(content=SYSTEM_PROMPT),
-            HumanMessage(content=user_prompt),
-        ]
-    )
+    llm = get_fast_llm()
+    messages = [
+        SystemMessage(content=SYSTEM_PROMPT),
+        HumanMessage(content=user_prompt),
+    ]
+
+    verdict = structured_verdict(llm, messages, GroundednessVerdict)
+    if verdict is not None:
+        return verdict.supported
+
+    response = llm.invoke(messages)
 
     return parse_yes_no(response.content, "yes")
