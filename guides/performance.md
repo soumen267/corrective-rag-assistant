@@ -61,4 +61,10 @@ LangChain can also send traces to LangSmith when `LANGSMITH_TRACING=true` and
 document text**, to an outside service. To send timings and structure without
 that text, also set `LANGSMITH_HIDE_INPUTS=true` and
 `LANGSMITH_HIDE_OUTPUTS=true`. Error messages and metadata are not covered by
-those two settings. This setup has not been tested here.
+those two settings. Also set `LANGSMITH_HIDE_METADATA=true`.
+
+Outside the US, set `LANGSMITH_ENDPOINT` to your region, for example
+`https://apac.api.smith.langchain.com`. To name the project, set
+`LANGSMITH_PROJECT`. Do not set `LANGSMITH_AGENT_ID` together with it:
+LangSmith rejects the pair and the trace is lost. Restart the API after
+changing `.env`.

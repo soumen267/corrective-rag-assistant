@@ -5,7 +5,7 @@ Roadmap for the Corrective RAG Assistant. Derived from [guides/limitations.md](g
 ## Current state
 
 - Hybrid retrieval, corrective retry, grading, groundedness check, citations, input/output guards, audit log, feedback, answer cache, model cascade: **done**
-- 316 offline tests, 55-question retrieval benchmark (hybrid + rerank: Hit@3 100%), red-team suite
+- 327 offline tests, 55-question retrieval benchmark (hybrid + rerank: Hit@3 100%), red-team suite
 - Deployed to AWS EC2 with Bedrock; GitHub Actions runs tests and an optional deploy job
 
 ## Phase 1: Quality gates (highest value)
@@ -39,7 +39,8 @@ Goal: a bad change can't ship unnoticed.
 
 ## Phase 4: Product and data handling
 
-- [ ] Streaming responses
+- [x] Stream progress steps to the web app (`/chat/stream`)
+- [ ] Stream the answer text itself, which needs checks that work on partial answers
 - [ ] Full account deletion (current "Delete my data" keeps the login)
 - [ ] Upload check or warning for personal data
 - [x] Refresh only the affected user's BM25 index on document change

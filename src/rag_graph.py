@@ -21,6 +21,7 @@ from groundedness import (
 from llm import cascade_active, get_fast_llm, get_llm, get_model_id
 import input_guard
 import output_guard
+import progress
 from prompt_safety import UNTRUSTED_DATA_RULES, wrap_untrusted
 from query_rewriter import rewrite_query
 from rag import format_context, retrieve_documents
@@ -33,6 +34,7 @@ def timed(name: str, node):
     """Log how long a graph node takes, to show where a question is slow."""
 
     def wrapper(state):
+        progress.report(name)
         start = time.perf_counter()
         try:
             return node(state)

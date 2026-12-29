@@ -29,7 +29,7 @@ setting. It has been deployed to an AWS EC2 server using Bedrock.
 | **Users** | JWT login, admin-created accounts, per-user document isolation, stored chat history, answer feedback, delete-my-data |
 | **Speed** | Parallel chunk grading, optional reranker-score shortcuts, answer cache, startup model preload, per-step timing logs, optional token tracing |
 | **Governance** | Audit log, AI-answer notice, data-handling and limitations page ([GOVERNANCE.md](GOVERNANCE.md)) |
-| **Quality** | 316 offline tests and a retrieval benchmark with 55 labelled questions |
+| **Quality** | 327 offline tests and a retrieval benchmark with 55 labelled questions |
 | **Delivery** | GitHub Actions tests, AWS deployment, optional deploy job, Dockerfile |
 
 ## How a Question Is Answered
@@ -135,7 +135,10 @@ cp .env.example .env        # Windows: copy .env.example .env
 | `RAG_ADMIN_USERNAME` / `RAG_ADMIN_PASSWORD_HASH` | for first setup | First admin login |
 | `MYSQL_DATABASE`, `MYSQL_USER` | yes | MySQL connection |
 | `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_PASSWORD` | no | Defaults: `127.0.0.1`, `3306`, empty |
-| `LLM_PROVIDER` | no | `ollama` (default) or `bedrock` |
+| `LLM_PROVIDER` | no | `ollama` (default), `bedrock` or `openai` |
+| `LLM_FALLBACK` | no | `openai` uses OpenAI while Ollama is not reachable. Off when empty |
+| `OPENAI_API_KEY`, `OPENAI_MODEL` | for OpenAI | Key and model name. When OpenAI is used, questions and document text are sent to it |
+| `OPENAI_FAST_MODEL`, `OPENAI_LARGE_MODEL`, `OPENAI_MAX_TOKENS`, `OPENAI_TIMEOUT_SECONDS` | no | Two-model setup, and limits (`1024`, `60`) |
 | `BEDROCK_REGION`, `BEDROCK_MODEL_ID` | no | Defaults: `ap-southeast-2`, `apac.amazon.nova-lite-v1:0`. Credentials come from an IAM role or AWS CLI profile |
 | `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OLLAMA_TIMEOUT_SECONDS` | no | Defaults: `http://127.0.0.1:11434`, `llama3.2`, `120` |
 | `INPUT_GUARD` | no | `flag` (default), `block` or `off`. See [Security](guides/security.md) |
@@ -215,6 +218,27 @@ A second job runs the retrieval benchmark and fails below Hit@3 0.95 or MRR 0.95
 The app has run on a single AWS EC2 server with Nginx, MariaDB and Amazon Bedrock
 (`LLM_PROVIDER=bedrock`), with an optional automatic deploy job. AWS resources are
 billable. See [Deployment](guides/deployment.md).
+
+## Observability
+
+Two optional tools, both off by default:
+
+- **Local token tracing** (`RAG_TRACING=on`): model calls, tokens and time per
+  question, written to the server log. Nothing leaves the server.
+- **LangSmith** (`LANGSMITH_TRACING=true`): each workflow step and model call
+  with its timing, in a web dashboard. It is an outside service, so keep the
+  `LANGSMITH_HIDE_*` settings on to withhold prompts, answers and document text.
+
+LangSmith was tried once on a local run (29 December 2026, Gemini through the
+OpenAI-compatible endpoint, APAC region): traces showed every step and its
+timing, with no inputs or outputs. It has not been tried with Bedrock or on the
+deployed server, and what error messages carry was not checked. Setup is in
+[Speed and Cost Controls](guides/performance.md#tracing).
+
+![LangSmith trace of one question: each workflow step with its timing, and inputs and outputs hidden](guides/images/langsmith-trace.png)
+
+One trace from that run. The 23-second query rewrite was a single slow model
+call, not typical: the other calls shown took under 1.5 seconds.
 
 ## Limitations
 

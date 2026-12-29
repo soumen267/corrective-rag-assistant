@@ -1,18 +1,59 @@
+import logging
 import os
+import time
 from functools import lru_cache
+from urllib.request import urlopen
 
 from langchain_core.language_models.chat_models import BaseChatModel
 
 DEFAULT_BEDROCK_MODEL_ID = "apac.amazon.nova-lite-v1:0"
 DEFAULT_BEDROCK_REGION = "ap-southeast-2"
 
+# How long one "is Ollama running?" answer is reused, so that the many model
+# calls of a question do not each probe the server.
+OLLAMA_CHECK_SECONDS = 30
+
+logger = logging.getLogger(__name__)
+
+_ollama_checks: dict[str, tuple[float, bool]] = {}  # url -> (when, reachable)
+
+
+def get_ollama_url() -> str:
+    return os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
+
+
+def ollama_available() -> bool:
+    """True when an Ollama server answers. It does not check for the model."""
+    url = get_ollama_url()
+    checked = _ollama_checks.get(url)
+    if checked and time.monotonic() - checked[0] < OLLAMA_CHECK_SECONDS:
+        return checked[1]
+
+    try:
+        with urlopen(f"{url}/api/tags", timeout=2):
+            reachable = True
+    except (OSError, ValueError):
+        reachable = False
+        logger.warning("[LLM] Ollama is not reachable.")
+
+    _ollama_checks[url] = (time.monotonic(), reachable)
+    return reachable
+
 
 def get_llm_provider() -> str:
-    """Return the configured LLM backend: 'ollama' (default) or 'bedrock'."""
+    """Return the LLM backend in use: 'ollama' (default), 'bedrock' or 'openai'.
+
+    With LLM_FALLBACK=openai, OpenAI is used while Ollama is not reachable.
+    It is opt-in because it sends questions and document text to OpenAI.
+    """
     provider = os.getenv("LLM_PROVIDER", "ollama").strip().lower()
 
-    if provider not in {"ollama", "bedrock"}:
-        raise RuntimeError("LLM_PROVIDER must be 'ollama' or 'bedrock'.")
+    if provider not in {"ollama", "bedrock", "openai"}:
+        raise RuntimeError("LLM_PROVIDER must be 'ollama', 'bedrock' or 'openai'.")
+
+    fallback = os.getenv("LLM_FALLBACK", "").strip().lower()
+    if provider == "ollama" and fallback == "openai" and not ollama_available():
+        return "openai"
 
     return provider
 
@@ -27,7 +68,14 @@ def _model_names() -> tuple[str, str]:
     BEDROCK_MODEL_ID / OLLAMA_MODEL stay the default for both, so nothing
     changes unless a *_FAST_MODEL_ID / *_LARGE_MODEL_ID setting is added.
     """
-    if get_llm_provider() == "bedrock":
+    provider = get_llm_provider()
+    if provider == "openai":
+        main = os.getenv("OPENAI_MODEL", "").strip()
+        if not main:
+            raise RuntimeError("Set OPENAI_MODEL to use OpenAI.")
+        fast = os.getenv("OPENAI_FAST_MODEL", "").strip() or main
+        large = os.getenv("OPENAI_LARGE_MODEL", "").strip() or main
+    elif provider == "bedrock":
         main = os.getenv("BEDROCK_MODEL_ID", DEFAULT_BEDROCK_MODEL_ID).strip()
         fast = os.getenv("BEDROCK_FAST_MODEL_ID", "").strip() or main
         large = os.getenv("BEDROCK_LARGE_MODEL_ID", "").strip() or main
@@ -68,7 +116,15 @@ def get_fast_llm() -> BaseChatModel:
 def _llm_for(model_name: str) -> BaseChatModel:
     # Clients are cached per settings, so a changed environment variable
     # still gives a fresh client but repeated calls reuse one.
-    if get_llm_provider() == "bedrock":
+    provider = get_llm_provider()
+    if provider == "openai":
+        return _openai_llm(
+            model_name,
+            int(os.getenv("OPENAI_MAX_TOKENS", "1024")),
+            float(os.getenv("OPENAI_TIMEOUT_SECONDS", "60")),
+        )
+
+    if provider == "bedrock":
         return _bedrock_llm(
             model_name,
             get_bedrock_region(),
@@ -78,7 +134,7 @@ def _llm_for(model_name: str) -> BaseChatModel:
 
     return _ollama_llm(
         model_name,
-        os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
+        get_ollama_url(),
         float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "120")),
     )
 
@@ -103,6 +159,20 @@ def _bedrock_llm(
             read_timeout=timeout,
             retries={"max_attempts": 4, "mode": "adaptive"},
         ),
+    )
+
+
+@lru_cache(maxsize=4)
+def _openai_llm(model: str, max_tokens: int, timeout: float) -> BaseChatModel:
+    from langchain_openai import ChatOpenAI
+
+    # The key is read from OPENAI_API_KEY by the client itself.
+    return ChatOpenAI(
+        model=model,
+        temperature=0,
+        max_tokens=max_tokens,
+        timeout=timeout,
+        max_retries=2,
     )
 
 

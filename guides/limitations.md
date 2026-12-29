@@ -15,7 +15,7 @@
 | Login limits, `/chat` limits and the answer cache live in one process and reset on restart. A cached answer also uses a `/chat` slot, and nothing caps total spend | Use shared storage such as Redis if more than one worker runs, and add an AWS Budget alert |
 | The audit log is thin (no retry count or escalation), graph log lines carry no request ID, and the log and feedback have no viewer or retention rule | Add structured logs, a richer audit row, an admin-only viewer and a clean-up policy |
 | No personal-data checks on uploads, and "Delete my data" keeps the login account | Add an upload check or warning, and full account deletion |
-| Responses are not streamed | Add streaming |
+| The web app shows progress steps, but the answer text still arrives all at once | Stream the text once the checks can work on partial answers |
 | Document and index updates are not fully transactional | Add background indexing with recovery |
 | The web app keeps the JWT in `sessionStorage` | Use an httpOnly cookie and a strict Content-Security-Policy |
 | Tests mock external services | Add integration tests with real MySQL, Chroma and an LLM |

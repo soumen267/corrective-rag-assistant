@@ -221,7 +221,8 @@ logoutButton.addEventListener(
 // API helper
 // --------------------------------------------------
 
-async function apiRequest(
+// Sends a request with the login token and turns failures into errors.
+async function apiFetch(
     endpoint,
     options = {}
 ) {
@@ -273,7 +274,61 @@ async function apiRequest(
         throw new Error(message);
     }
 
+    return response;
+}
+
+
+async function apiRequest(
+    endpoint,
+    options = {}
+) {
+    const response = await apiFetch(endpoint, options);
+
     return response.json();
+}
+
+
+// Reads /chat/stream: one JSON object per line. Calls onStatus for each
+// progress line and returns the final answer.
+async function streamChat(payload, onStatus) {
+    const response = await apiFetch("/chat/stream", {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+    });
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffered = "";
+
+    while (true) {
+        const { value, done } = await reader.read();
+
+        if (done) {
+            break;
+        }
+
+        buffered += decoder.decode(value, { stream: true });
+
+        const lines = buffered.split("\n");
+        buffered = lines.pop();
+
+        for (const line of lines) {
+            const event = JSON.parse(line);
+
+            if (event.type === "status") {
+                onStatus(event.message);
+            } else if (event.type === "result") {
+                return event.data;
+            } else {
+                throw new Error(event.detail || "Request failed.");
+            }
+        }
+    }
+
+    throw new Error("The connection closed before the answer arrived.");
 }
 
 
@@ -577,19 +632,14 @@ chatForm.addEventListener(
                     sessionId;
             }
 
-            const data = await apiRequest(
-                "/chat",
-                {
-                    method: "POST",
+            const data = await streamChat(
+                payload,
+                (message) => {
+                    loadingElement.querySelector(
+                        ".message-content"
+                    ).textContent = message;
 
-                    headers: {
-                        "Content-Type":
-                            "application/json",
-                    },
-
-                    body: JSON.stringify(
-                        payload
-                    ),
+                    scrollChatToBottom();
                 }
             );
 

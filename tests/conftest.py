@@ -25,6 +25,8 @@ os.environ["RAG_ADMIN_USERNAME"] = "legacy_admin"
 os.environ["MYSQL_DATABASE"] = "rag_test_unused"
 os.environ["MYSQL_USER"] = "unused"
 os.environ["MYSQL_PASSWORD"] = ""
+# A developer's .env must not switch the tests to a paid provider.
+os.environ["LLM_FALLBACK"] = ""
 
 SRC_DIRECTORY = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC_DIRECTORY))

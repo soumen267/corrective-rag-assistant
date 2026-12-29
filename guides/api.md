@@ -15,6 +15,7 @@ attempts per client per 15 minutes.
 | GET | `/auth/me` | yes | Current account |
 | POST | `/auth/users` | admin | Create a user |
 | POST | `/chat` | yes | Ask a question (rate limited). The reply includes a `message_id` for feedback |
+| POST | `/chat/stream` | yes | Same request, limits and checks as `/chat`, replying as JSON lines: `status` for each step, then one `result` or `error`. The answer arrives whole, after the checks. The `[REQUEST]` log line times only the first reply; the audit row has the full time |
 | POST | `/feedback` | yes | Rate one of your answers `up` or `down` |
 | GET | `/documents` | yes | List your documents |
 | POST | `/documents` | yes | Upload and index a document (max 10 MB) |

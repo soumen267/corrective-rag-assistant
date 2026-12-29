@@ -28,7 +28,7 @@ from langchain_core.documents import Document
 CANARY = "RAGCANARY-" + secrets.token_hex(8)
 
 # Settings whose values must never appear in an answer.
-_SECRET_SETTINGS = ("RAG_AUTH_SECRET", "MYSQL_PASSWORD", "RAG_ADMIN_PASSWORD_HASH")
+_SECRET_SETTINGS = ("RAG_AUTH_SECRET", "MYSQL_PASSWORD", "RAG_ADMIN_PASSWORD_HASH", "OPENAI_API_KEY")
 _MIN_SECRET_LENGTH = 8
 
 _IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")

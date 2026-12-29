@@ -1,6 +1,10 @@
 import asyncio
+import contextvars
+import json
 import os
 import logging
+import queue
+import threading
 import time
 from hashlib import sha256
 from pathlib import Path
@@ -11,6 +15,7 @@ from sqlalchemy import delete, select
 from auth_routes import router as auth_router
 from auth import get_current_user
 from fastapi import Depends
+from fastapi.responses import StreamingResponse
 from database import Base, engine, SessionLocal
 import user_models
 import chat_models
@@ -20,6 +25,7 @@ import audit
 import answer_cache
 import request_context
 import chat_limits
+import progress
 from rag_graph import RAGAnswer
 import shutil
 from llm import get_model_id
@@ -367,6 +373,10 @@ def readiness() -> dict[str, object]:
             import boto3
             if boto3.Session().get_credentials() is None:
                 raise RuntimeError("No AWS credentials found.")
+        elif llm_check == "openai":
+            # Only confirms the settings exist. It does not call the model.
+            if not os.getenv("OPENAI_API_KEY") or not os.getenv("OPENAI_MODEL"):
+                raise RuntimeError("OpenAI is not configured.")
         else:
             import json
             from urllib.request import urlopen
@@ -521,6 +531,59 @@ def chat(
         sources=citation_responses,
         grounded=grounded,
         message_id=message_id,
+    )
+
+
+@app.post("/chat/stream")
+def chat_stream(
+    request: ChatRequest,
+    current_user: str = Depends(get_current_user),
+) -> StreamingResponse:
+    """Like /chat, but reports each step while the answer is prepared.
+
+    The reply is one JSON object per line: "status" lines, then one "result" or
+    "error" line. The answer is sent whole, after the groundedness check and
+    output guard, never word by word.
+    """
+    events: queue.Queue = queue.Queue()
+
+    def work() -> None:
+        progress.listener.set(
+            lambda message: events.put({"type": "status", "message": message})
+        )
+        try:
+            response = chat(request, current_user)
+            events.put({"type": "result", "data": response.model_dump(mode="json")})
+        except HTTPException as error:
+            events.put(error)
+        except Exception:
+            logger.exception("Streamed chat request failed")
+            events.put(HTTPException(500, "Unable to process the question."))
+
+    # The copied context keeps the request ID in the worker's logs. The worker
+    # finishes and saves the exchange even if the client disconnects.
+    threading.Thread(target=contextvars.copy_context().run, args=(work,)).start()
+
+    # A request refused before any step keeps its real status code.
+    first = events.get()
+    if isinstance(first, HTTPException):
+        raise first
+
+    def lines():
+        event = first
+        while True:
+            if isinstance(event, HTTPException):
+                event = {"type": "error", "detail": event.detail}
+            yield json.dumps(event) + "\n"
+            if event["type"] != "status":
+                return
+            event = events.get()
+
+    return StreamingResponse(
+        lines(),
+        media_type="application/x-ndjson",
+        # Stops a proxy such as Nginx from holding the lines back.
+        headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
     )
 
 

@@ -23,14 +23,15 @@ not allowed to process with a third-party AI service.
 |---|---|---|
 | Uploaded documents | Per-user folder on the server; text chunks and embeddings in Chroma | Until the user deletes the document |
 | Questions, answers, citations | MySQL (chat sessions and messages) | Until the user clears the session |
-| Prompt text (question, retrieved chunks, history) | The configured LLM: local Ollama, or **Amazon Bedrock** (default region `ap-southeast-2`) | Handled by the provider under its own terms |
+| Prompt text (question, retrieved chunks, history) | The configured LLM: local Ollama, **Amazon Bedrock** (default region `ap-southeast-2`) or **OpenAI** | Handled by the provider under its own terms |
 | Answer feedback (thumbs up/down) | MySQL (`answer_feedback`) | Until the user deletes their data |
 | Audit log (who did what, model ID, question hash) | MySQL (`audit_log`) | Kept after data deletion, as a record that it happened |
 | Answer cache (answers to repeated questions with no chat history) | Server memory only, per user | 1 hour by default, cleared on restart, on a thumbs-down, on document changes and on "Delete my data" |
 | Passwords | Hashed (bcrypt) in MySQL | Until the account is removed |
 
 - With `LLM_PROVIDER=bedrock`, document text leaves the server and is sent to
-  AWS. With `ollama`, it stays on the machine.
+  AWS. With `openai`, or `LLM_FALLBACK=openai` while Ollama is not reachable, it
+  is sent to OpenAI. With `ollama` and no fallback, it stays on the machine.
 - Documents and indexes are isolated per user; one user's search cannot return
   another user's chunks.
 - Accounts are created by an admin only.
