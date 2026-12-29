@@ -5,7 +5,7 @@ Roadmap for the Corrective RAG Assistant. Derived from [guides/limitations.md](g
 ## Current state
 
 - Hybrid retrieval, corrective retry, grading, groundedness check, citations, input/output guards, audit log, feedback, answer cache, model cascade: **done**
-- 305 offline tests, 55-question retrieval benchmark (hybrid + rerank: Hit@3 100%), red-team suite
+- 309 offline tests, 55-question retrieval benchmark (hybrid + rerank: Hit@3 100%), red-team suite
 - Deployed to AWS EC2 with Bedrock; GitHub Actions runs tests and an optional deploy job
 
 ## Phase 1: Quality gates (highest value)
@@ -30,6 +30,7 @@ Goal: a bad change can't ship unnoticed.
 - [x] Let a document with identical chunks upload (repeats are indexed once)
 - [x] Request ID per request, total request time in logs and in the chat audit row
 - [x] Log graph steps instead of `print`, and keep question text out of logs
+- [x] Optional local tracing of model calls and token counts (`RAG_TRACING`)
 - [ ] Structured logs with the request ID on graph lines, add retries and escalation to the audit row
 - [ ] Admin-only viewer for audit log and feedback; retention/clean-up policy
 - [ ] AWS Budget alert (nothing caps total spend today)

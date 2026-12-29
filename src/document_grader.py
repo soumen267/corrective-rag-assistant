@@ -1,13 +1,13 @@
 import logging
 import os
 import re
-from concurrent.futures import ThreadPoolExecutor
 
 from langchain_core.documents import Document
 from langchain_core.messages import (
     HumanMessage,
     SystemMessage,
 )
+from langchain_core.runnables.config import ContextThreadPoolExecutor
 
 from llm import get_fast_llm
 from prompt_safety import wrap_untrusted
@@ -122,7 +122,8 @@ def grade_documents(
     if to_grade:
         # Each grade is an independent LLM call, so run them concurrently.
         # map() keeps the original (reranked) order.
-        with ThreadPoolExecutor(max_workers=len(to_grade)) as pool:
+        # The context-aware pool keeps tracing callbacks on these threads.
+        with ContextThreadPoolExecutor(max_workers=len(to_grade)) as pool:
             graded = iter(
                 pool.map(
                     lambda document: grade_document(

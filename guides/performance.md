@@ -37,3 +37,28 @@ single runs, not a benchmark:
   answer as ungrounded too, so the retry gained nothing. It is intended for
   Bedrock, where a larger model costs seconds. That setup has not been measured.
 - The default Bedrock timings have not been measured at all.
+
+## Tracing
+
+Set `RAG_TRACING=on` to log the model calls of each question:
+
+```text
+[TRACE] request_id=... node=grade_documents calls=3 input_tokens=... output_tokens=...
+[TRACE] request_id=... model=... llm_calls=4 input_tokens=... output_tokens=... llm_seconds=... failed=0 without_usage=0
+```
+
+It is off by default, writes only to the server log, and records no question,
+document or answer text. `llm_seconds` adds up every call, so parallel grading
+can make it longer than the request. `without_usage` counts calls for which the
+provider reported no tokens. Token counts are not converted to money: multiply
+them by your model's current price. Cached answers call no model and have no
+trace line.
+
+### LangSmith
+
+LangChain can also send traces to LangSmith when `LANGSMITH_TRACING=true` and
+`LANGSMITH_API_KEY` are set. That uploads **prompts and answers, including
+document text**, to an outside service. To send timings and structure without
+that text, also set `LANGSMITH_HIDE_INPUTS=true` and
+`LANGSMITH_HIDE_OUTPUTS=true`. Error messages and metadata are not covered by
+those two settings. This setup has not been tested here.

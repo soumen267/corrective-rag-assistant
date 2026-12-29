@@ -27,9 +27,9 @@ setting. It has been deployed to an AWS EC2 server using Bedrock.
 | **LLM** | Ollama (local) or Amazon Bedrock (cloud) |
 | **Backend** | FastAPI, SQLAlchemy and MySQL / MariaDB |
 | **Users** | JWT login, admin-created accounts, per-user document isolation, stored chat history, answer feedback, delete-my-data |
-| **Speed** | Parallel chunk grading, optional reranker-score shortcuts, answer cache, startup model preload, per-step timing logs |
+| **Speed** | Parallel chunk grading, optional reranker-score shortcuts, answer cache, startup model preload, per-step timing logs, optional token tracing |
 | **Governance** | Audit log, AI-answer notice, data-handling and limitations page ([GOVERNANCE.md](GOVERNANCE.md)) |
-| **Quality** | 305 offline tests and a retrieval benchmark with 55 labelled questions |
+| **Quality** | 309 offline tests and a retrieval benchmark with 55 labelled questions |
 | **Delivery** | GitHub Actions tests, AWS deployment, optional deploy job, Dockerfile |
 
 ## How a Question Is Answered
@@ -142,6 +142,7 @@ cp .env.example .env        # Windows: copy .env.example .env
 | `OUTPUT_GUARD`, `OUTPUT_GUARD_REDACT_SECRETS` | no | Answer checks before they are returned. On by default; `off` turns one off |
 | `RAG_GROUNDEDNESS_CHECK`, `RAG_BLOCK_UNGROUNDED` | no | Answer check after generation. Defaults `true` and `false`; the second replaces an unsupported answer with the fallback reply |
 | `LOG_LEVEL` | no | Server log level. Default `INFO` |
+| `RAG_TRACING` | no | `on` logs model calls, token counts and model time per question. Default `off`. See [Speed and Cost Controls](guides/performance.md#tracing) |
 | `RAG_MAX_RETRIES` | no | Corrective retries per question. Default `1`, capped at `3`, `0` turns the retry off |
 | `GRADER_SKIP_SCORE`, `GRADER_REJECT_SCORE` | no | Reranker-score thresholds that skip the grading call. Off when empty. See [Speed and Cost Controls](guides/performance.md) |
 | `CHAT_RATE_PER_MINUTE`, `CHAT_DAILY_LIMIT` | no | Per-user `/chat` limits. Defaults `10` and `200`; `0` turns one off. A rejected request returns `429` with `Retry-After` |

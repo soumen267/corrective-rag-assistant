@@ -18,12 +18,13 @@ from groundedness import (
     is_abstention as shared_is_abstention,
 )
 
-from llm import cascade_active, get_fast_llm, get_llm
+from llm import cascade_active, get_fast_llm, get_llm, get_model_id
 import input_guard
 import output_guard
 from prompt_safety import UNTRUSTED_DATA_RULES, wrap_untrusted
 from query_rewriter import rewrite_query
 from rag import format_context, retrieve_documents
+from tracing import TokenTrace, tracing_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -623,9 +624,17 @@ def run_graph(
     history: ConversationHistory,
     owner_id: str,
 ) -> RAGAnswer:
-    result = rag_graph.invoke(
-        initial_state(question, history, owner_id)
-    )
+    trace = TokenTrace() if tracing_enabled() else None
+
+    try:
+        result = rag_graph.invoke(
+            initial_state(question, history, owner_id),
+            config={"callbacks": [trace]} if trace else None,
+        )
+    finally:
+        # Also written when the question fails: those calls were still paid for.
+        if trace:
+            trace.log_summary(get_model_id())
 
     answer = result["answer"]
 
