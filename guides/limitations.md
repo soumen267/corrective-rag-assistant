@@ -16,7 +16,6 @@
 | The audit log is thin (no retry count or escalation), graph steps use `print` and their lines carry no request ID, and the log and feedback have no viewer or retention rule | Add structured logs, a richer audit row, an admin-only viewer and a clean-up policy |
 | No personal-data checks on uploads, and "Delete my data" keeps the login account | Add an upload check or warning, and full account deletion |
 | Responses are not streamed | Add streaming |
-| A document change clears the cached BM25 indexes for all users | Refresh only the affected user's index |
 | Document and index updates are not fully transactional | Add background indexing with recovery |
 | The web app keeps the JWT in `sessionStorage` | Use an httpOnly cookie and a strict Content-Security-Policy |
 | Tests mock external services | Add integration tests with real MySQL, Chroma and an LLM |

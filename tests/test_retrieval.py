@@ -149,3 +149,19 @@ def test_bm25_index_refreshes_after_a_file_changes(monkeypatch, tmp_path):
 def test_bm25_requires_a_valid_owner():
     with pytest.raises(ValueError):
         BM25Search("   ")
+
+
+def test_clearing_one_owners_bm25_index_keeps_the_others(monkeypatch, tmp_path):
+    monkeypatch.setattr(knowledge_base, "DATA_DIRECTORY", tmp_path / "data")
+    clear_bm25_cache()
+
+    for owner in ("alice", "bob"):
+        directory = knowledge_base.get_user_data_directory(owner)
+        directory.mkdir(parents=True)
+        (directory / "notes.txt").write_text("alpha beta gamma", encoding="utf-8")
+
+    alice, bob = BM25Search("alice"), BM25Search("bob")
+    clear_bm25_cache("alice")
+
+    assert BM25Search("bob").index is bob.index  # still cached
+    assert BM25Search("alice").index is not alice.index  # rebuilt

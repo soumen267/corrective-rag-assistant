@@ -781,12 +781,18 @@ def upload_document(
         file_hash = sha256(destination.read_bytes()).hexdigest()
 
         with SessionLocal() as db:
-            existing_document = db.scalar(
-                select(document_models.UserDocument).where(
+            existing_query = (
+                select(document_models.UserDocument)
+                .where(
                     document_models.UserDocument.owner_username == current_user,
                     document_models.UserDocument.original_filename == safe_name,
                 )
+                .execution_options(populate_existing=True)
             )
+            existing_document = db.scalar(existing_query)
+            # End the read transaction so no connection is held while the
+            # document is indexed, which can take a minute.
+            db.commit()
 
             # Identical content: retain the existing index and stored file.
             # A record whose file is gone is stale, so index the upload again.
@@ -820,6 +826,9 @@ def upload_document(
                 raise RuntimeError("No document chunks were indexed.")
 
             indexing_succeeded = True
+
+            # Read the record again: it may have changed during indexing.
+            existing_document = db.scalar(existing_query)
 
             if existing_document is None:
                 db.add(

@@ -29,7 +29,7 @@ setting. It has been deployed to an AWS EC2 server using Bedrock.
 | **Users** | JWT login, admin-created accounts, per-user document isolation, stored chat history, answer feedback, delete-my-data |
 | **Speed** | Parallel chunk grading, optional reranker-score shortcuts, answer cache, startup model preload, per-step timing logs |
 | **Governance** | Audit log, AI-answer notice, data-handling and limitations page ([GOVERNANCE.md](GOVERNANCE.md)) |
-| **Quality** | 288 offline tests and a retrieval benchmark with 55 labelled questions |
+| **Quality** | 298 offline tests and a retrieval benchmark with 55 labelled questions |
 | **Delivery** | GitHub Actions tests, AWS deployment, optional deploy job, Dockerfile |
 
 ## How a Question Is Answered

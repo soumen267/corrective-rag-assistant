@@ -50,9 +50,13 @@ def chunk_documents(
         documents
     )
 
-    for chunk in chunks:
-        chunk.metadata["chunk_id"] = (
-            generate_chunk_id(chunk)
-        )
+    # Repeated text on the same page gets the same ID, which the vector store
+    # rejects. A repeat adds nothing to search, so only the first is kept.
+    unique_chunks: dict[str, Document] = {}
 
-    return chunks
+    for chunk in chunks:
+        chunk_id = generate_chunk_id(chunk)
+        chunk.metadata["chunk_id"] = chunk_id
+        unique_chunks.setdefault(chunk_id, chunk)
+
+    return list(unique_chunks.values())

@@ -1,7 +1,8 @@
 import logging
 import re
-from functools import lru_cache
+from collections import OrderedDict
 from pathlib import Path
+from threading import Lock
 
 from langchain_core.documents import Document
 from rank_bm25 import BM25Okapi
@@ -40,12 +41,18 @@ def _directory_fingerprint(directory: Path) -> tuple[tuple[str, int, int], ...]:
     return tuple(entries)
 
 
-@lru_cache(maxsize=64)
+MAX_CACHED_OWNERS = 64
+
+# owner_id -> (fingerprint, index data), least recently used first.
+_owner_indexes: OrderedDict[str, tuple] = OrderedDict()
+_owner_indexes_lock = Lock()
+
+
 def _build_owner_index(
     owner_id: str,
     fingerprint: tuple[tuple[str, int, int], ...],
 ):
-    """Build one cached BM25 index per owner and file-state fingerprint."""
+    """Build one owner's BM25 index from their current files."""
     directory = get_user_data_directory(owner_id)
     if not fingerprint:
         return (), (), None
@@ -61,11 +68,35 @@ def _build_owner_index(
     return tuple(chunks), chunk_tokens, index
 
 
+def _get_owner_index(
+    owner_id: str,
+    fingerprint: tuple[tuple[str, int, int], ...],
+):
+    """Return one owner's cached index, rebuilding it if their files changed."""
+    with _owner_indexes_lock:
+        cached = _owner_indexes.get(owner_id)
+        if cached is not None and cached[0] == fingerprint:
+            _owner_indexes.move_to_end(owner_id)
+            return cached[1]
+
+    # Built outside the lock so one owner's rebuild never blocks the others.
+    built = _build_owner_index(owner_id, fingerprint)
+
+    with _owner_indexes_lock:
+        _owner_indexes[owner_id] = (fingerprint, built)
+        _owner_indexes.move_to_end(owner_id)
+        while len(_owner_indexes) > MAX_CACHED_OWNERS:
+            _owner_indexes.popitem(last=False)
+    return built
+
+
 def clear_bm25_cache(owner_id: str | None = None) -> None:
-    """Clear cached BM25 indexes. Call after document mutations."""
-    # Fingerprints also make stale entries unreachable after file changes.
-    # lru_cache has no selective deletion API, so clear the bounded cache.
-    _build_owner_index.cache_clear()
+    """Drop one owner's cached index, or all of them. Call after document mutations."""
+    with _owner_indexes_lock:
+        if owner_id is None:
+            _owner_indexes.clear()
+        else:
+            _owner_indexes.pop(owner_id.strip(), None)
     logger.info("[BM25] Cache cleared%s", f" for owner={owner_id}" if owner_id else "")
 
 
@@ -76,7 +107,7 @@ class BM25Search:
         self.owner_id = owner_id.strip()
         directory = get_user_data_directory(self.owner_id)
         fingerprint = _directory_fingerprint(directory)
-        self.chunks, self.chunk_tokens, self.index = _build_owner_index(
+        self.chunks, self.chunk_tokens, self.index = _get_owner_index(
             self.owner_id, fingerprint
         )
 

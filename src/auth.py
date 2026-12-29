@@ -210,7 +210,17 @@ def get_current_user(
     payload = _validated_payload(credentials, db)
 
     if payload.get("uid") is not None:
-        return _load_active_user(db, payload).username
+        username = _load_active_user(db, payload).username
+    else:
+        username = None
+
+    # Return the connection to the pool now. FastAPI closes the dependency only
+    # after the request ends, so /chat would hold it while waiting for the
+    # model and the pool would run out. The session stays usable afterwards.
+    db.close()
+
+    if username is not None:
+        return username
 
     # Backward compatibility for the existing environment-based admin login.
     configured_username = os.getenv("RAG_ADMIN_USERNAME", "")

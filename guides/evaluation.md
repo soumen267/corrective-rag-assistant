@@ -79,3 +79,34 @@ Do not read much into those numbers:
   answers. A weak judge tends to approve its own output, so 1.00 is likely
   generous.
 - It is run by hand. No score is checked before a release.
+
+## Load test
+
+```bash
+python src/load_test.py                                 # about 5 minutes
+python src/load_test.py --levels 1,10 --large-kb 100    # fewer chat levels, smaller upload
+```
+
+It times chat at 1, 10 and 50 simultaneous users, a large upload, and BM25 rebuilds. The language model is faked (0.5 s per call), data is temporary and SQLite stands in for MySQL, so use it to compare changes on one machine, not to predict production capacity.
+
+First baseline (one Windows development machine):
+
+| Measure | Result |
+|---|---|
+| Chat, 1 user | median 1.8 s, 95th percentile 1.9 s |
+| Chat, 10 users | 8 of 30 requests failed |
+| Chat, 50 users | 136 of 150 requests failed |
+| Upload, 500 KB | 47 s |
+| BM25 rebuild, about 1,200 chunks | 0.4 s |
+
+The failures at 10 users are database connection pool timeouts (size 5, overflow 5).
+
+After releasing the login check's connection before the model call (same machine and pool size):
+
+| Measure | Result |
+|---|---|
+| Chat, 1 user | median 1.9 s, 95th percentile 2.0 s |
+| Chat, 10 users | no failures; median 3.7 s, 95th percentile 4.5 s |
+| Chat, 50 users | no failures; median 10.3 s, 95th percentile 13.8 s |
+| Upload, 500 KB | 59 s |
+| BM25 rebuild, about 1,200 chunks | 0.1 s |

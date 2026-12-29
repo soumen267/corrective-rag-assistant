@@ -5,7 +5,7 @@ Roadmap for the Corrective RAG Assistant. Derived from [guides/limitations.md](g
 ## Current state
 
 - Hybrid retrieval, corrective retry, grading, groundedness check, citations, input/output guards, audit log, feedback, answer cache, model cascade: **done**
-- 288 offline tests, 55-question retrieval benchmark (hybrid + rerank: Hit@3 100%), red-team suite
+- 298 offline tests, 55-question retrieval benchmark (hybrid + rerank: Hit@3 100%), red-team suite
 - Deployed to AWS EC2 with Bedrock; GitHub Actions runs tests and an optional deploy job
 
 ## Phase 1: Quality gates (highest value)
@@ -26,6 +26,8 @@ Goal: a bad change can't ship unnoticed.
 
 ## Phase 3: Operations and observability
 
+- [x] Fix database pool exhaustion: `/chat` holds the login check's connection while it waits for the model, so ten chats at once fail (found by `src/load_test.py`)
+- [x] Let a document with identical chunks upload (repeats are indexed once)
 - [x] Request ID per request, total request time in logs and in the chat audit row
 - [ ] Structured logging (replace `print` in graph steps and stop printing the question), add retries and escalation to the audit row
 - [ ] Admin-only viewer for audit log and feedback; retention/clean-up policy
@@ -38,7 +40,7 @@ Goal: a bad change can't ship unnoticed.
 - [ ] Streaming responses
 - [ ] Full account deletion (current "Delete my data" keeps the login)
 - [ ] Upload check or warning for personal data
-- [ ] Refresh only the affected user's BM25 index on document change (currently clears all users')
+- [x] Refresh only the affected user's BM25 index on document change
 - [ ] Background indexing with recovery so document and index updates are transactional
 - [ ] Batch grading with structured output to cut per-chunk LLM calls
 
