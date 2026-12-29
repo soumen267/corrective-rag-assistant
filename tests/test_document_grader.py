@@ -50,9 +50,10 @@ def test_empty_and_bad_threshold(monkeypatch):
     assert len(calls) == 1
 
 
-def test_verdict_log_shows_reranker_score(monkeypatch, capsys):
+def test_verdict_log_shows_reranker_score(monkeypatch, caplog):
+    caplog.set_level("INFO", logger="document_grader")
     monkeypatch.delenv("GRADER_SKIP_SCORE", raising=False)
     monkeypatch.delenv("GRADER_REJECT_SCORE", raising=False)
     _count_calls(monkeypatch, verdict=False)
     document_grader.grade_documents("q", _results(-0.4))
-    assert "NOT RELEVANT score=-0.40" in capsys.readouterr().out
+    assert "NOT RELEVANT score=-0.40" in caplog.text

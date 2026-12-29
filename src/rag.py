@@ -79,15 +79,11 @@ def format_context(
 
 
 def print_retrieval_debug(
-    original_question: str,
-    retrieval_query: str,
     search_results: list[
         tuple[Document, float]
     ],
 ) -> None:
     print("\n[Retrieval Debug]")
-    print(f"Original: {original_question}")
-    print(f"Search:   {retrieval_query}")
 
     if not search_results:
         print("No relevant chunks found.")
@@ -189,8 +185,6 @@ def ask(
     )
 
     print_retrieval_debug(
-        original_question=question,
-        retrieval_query=retrieval_query,
         search_results=search_results,
     )
 

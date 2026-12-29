@@ -95,9 +95,10 @@ def rewrite_query_node(
         history=history,
     )
 
-    print("\n[Graph: Query Rewrite]")
-    print(f"Original: {question}")
-    print(f"Search:   {retrieval_query}")
+    # Question text is never logged, only whether the rewrite changed it.
+    logger.info(
+        "[REWRITE] changed=%s", retrieval_query.strip() != question.strip()
+    )
 
     return {
         "retrieval_query": retrieval_query,
@@ -118,31 +119,18 @@ def retrieve_node(
         widen=state["retry_count"] > 0,
     )
 
-    print("\n[Graph: Retrieval]")
-    print(
-        f"Attempt: "
-        f"{state['retry_count'] + 1}"
+    logger.info(
+        "[RETRIEVAL] attempt=%d chunks=%d",
+        state["retry_count"] + 1,
+        len(search_results),
     )
 
-    if not search_results:
-        print("No chunks retrieved.")
-
-    for index, (
-        document,
-        score,
-    ) in enumerate(
-        search_results,
-        start=1,
-    ):
-        source = document.metadata.get(
-            "source",
-            "Unknown",
-        )
-
-        print(
-            f"{index}. "
-            f"reranker_score={score:.4f} "
-            f"source={source}"
+    for index, (document, score) in enumerate(search_results, start=1):
+        logger.debug(
+            "[RETRIEVAL] rank=%d reranker_score=%.4f source=%s",
+            index,
+            score,
+            document.metadata.get("source", "Unknown"),
         )
 
     return {
@@ -165,13 +153,11 @@ def corrective_rewrite_node(
         state["retry_count"] + 1
     )
 
-    print("\n[Graph: Corrective Rewrite]")
-    print(f"Old: {old_query}")
-    print(f"New: {new_query}")
-    print(
-        f"Retry: "
-        f"{new_retry_count}/"
-        f"{state['max_retries']}"
+    logger.info(
+        "[CORRECTIVE REWRITE] retry=%d/%d changed=%s",
+        new_retry_count,
+        state["max_retries"],
+        new_query.strip() != old_query.strip(),
     )
 
     return {
@@ -205,10 +191,8 @@ def grade_documents_node(
         for document, _score in relevant_results
     ]
 
-    print(
-        "\n[Graph: Grading] "
-        f"{len(relevant_results)}/"
-        f"{len(search_results)} relevant"
+    logger.info(
+        "[GRADING] relevant=%d of=%d", len(relevant_results), len(search_results)
     )
 
     return {
@@ -334,8 +318,7 @@ def check_groundedness_node(
         documents=state["documents"],
     )
 
-    print("\n[Graph: Groundedness]")
-    print(f"grounded={grounded}")
+    logger.info("[GROUNDEDNESS] grounded=%s", grounded)
 
     if not grounded and can_escalate(state):
         # Give the large model a chance before blocking or flagging.
@@ -369,7 +352,7 @@ def route_after_groundedness(
 def escalate_node(
     state: RAGState,
 ) -> dict:
-    print("\n[Graph: Escalate] retrying the answer with the large model")
+    logger.info("[ESCALATE] retrying the answer with the large model")
     return {"escalated": True}
 
 

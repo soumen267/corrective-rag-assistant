@@ -13,7 +13,7 @@
 | The score thresholds were tuned on one small PDF | Tune and verify them on the 55-question set before enabling them in production |
 | The two-model cascade is slow on CPU and relies on a weak groundedness judge | Escalate only on declined answers, or use a stronger judge; measure it on Bedrock |
 | Login limits, `/chat` limits and the answer cache live in one process and reset on restart. A cached answer also uses a `/chat` slot, and nothing caps total spend | Use shared storage such as Redis if more than one worker runs, and add an AWS Budget alert |
-| The audit log is thin (no retry count or escalation), graph steps use `print` and their lines carry no request ID, and the log and feedback have no viewer or retention rule | Add structured logs, a richer audit row, an admin-only viewer and a clean-up policy |
+| The audit log is thin (no retry count or escalation), graph log lines carry no request ID, and the log and feedback have no viewer or retention rule | Add structured logs, a richer audit row, an admin-only viewer and a clean-up policy |
 | No personal-data checks on uploads, and "Delete my data" keeps the login account | Add an upload check or warning, and full account deletion |
 | Responses are not streamed | Add streaming |
 | Document and index updates are not fully transactional | Add background indexing with recovery |

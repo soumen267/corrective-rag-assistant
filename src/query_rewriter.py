@@ -96,9 +96,9 @@ Rewrite the latest question as a standalone search query.
             return original_question
 
         logger.info(
-            "[QUERY REWRITER] Original=%s | Rewritten=%s",
-            original_question,
-            rewritten_query,
+            "[QUERY REWRITER] Rewrote question: chars=%d to chars=%d",
+            len(original_question),
+            len(rewritten_query),
         )
 
         return rewritten_query

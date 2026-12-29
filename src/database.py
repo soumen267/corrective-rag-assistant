@@ -37,6 +37,8 @@ DATABASE_URL = URL.create(
 engine = create_engine(
     DATABASE_URL,
     pool_pre_ping=True,
+    # Keeps query values, such as chat messages, out of error messages and logs.
+    hide_parameters=True,
     pool_recycle=1800,
     pool_size=max(1, int(os.getenv("DB_POOL_SIZE", "5"))),
     max_overflow=max(0, int(os.getenv("DB_MAX_OVERFLOW", "5"))),

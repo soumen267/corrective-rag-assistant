@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -11,6 +12,8 @@ from langchain_core.messages import (
 from llm import get_fast_llm
 from prompt_safety import wrap_untrusted
 
+
+logger = logging.getLogger(__name__)
 
 RELEVANT = "relevant"
 NOT_RELEVANT = "not_relevant"
@@ -142,10 +145,11 @@ def grade_documents(
             "Unknown",
         )
 
-        print(
-            "[Document Grader] "
-            f"{'RELEVANT' if is_relevant else 'NOT RELEVANT'} "
-            f"score={score:.2f} source={source}"
+        logger.info(
+            "[GRADER] %s score=%.2f source=%s",
+            "RELEVANT" if is_relevant else "NOT RELEVANT",
+            score,
+            source,
         )
 
         if is_relevant:
