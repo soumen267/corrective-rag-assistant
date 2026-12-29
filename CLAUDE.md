@@ -53,6 +53,7 @@ Root-level `test_auth_flow.py` and `test_rag_project.py` are older scripts outsi
 - **Single worker assumption.** Login throttling, `/chat` limits and the answer cache are in-process. Anything that needs cross-process state is a plan item (Redis), not a quiet change.
 - **Behaviour changes need tests**, and README and `guides/` numbers (test count, benchmark results) should be updated if they change.
 - **Keep new LLM-call steps optional/configurable** via env settings, with the default preserving current behaviour.
+- **Record every bug fix.** Add an entry to `guides/bug-fixes.md` with the date, problem, cause, fix, tests and anything not yet verified. Append to the existing file; don't create a new one per bug.
 
 ## Working agreements
 
