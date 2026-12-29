@@ -6,7 +6,7 @@
 |---|---|
 | Answer quality was scored once, on 10 answers, by a weak local judge that shares a model family with the generator, and by hand | Use a stronger, separate judge model, score the full in-scope set, and include the groundedness check |
 | The benchmark is small and written by one author | Add a harder, independently written question set |
-| No evaluation or red-team score can stop a deploy: CI runs mocked tests only | Run retrieval, RAGAS and a fixed red-team subset in CI, and fail the deploy under a threshold |
+| Only retrieval scores can stop a deploy. Answer quality and red-team scores are not checked in CI | Run RAGAS and a fixed red-team subset in CI, and fail the deploy under a threshold |
 | The groundedness judge gives one verdict for the whole answer and never sees the question | Check claim by claim, with a stronger model, and sample real traffic |
 | A red-team run on a 3B model showed 4 of 10 injections succeeding (forged tags, role hijack, a document link, and an injection in the question in flag mode) | Allow only listed URLs in answers, fence the question like the documents, try `INPUT_GUARD=block`, and repeat the run on Bedrock and a larger model |
 | Grading is still one LLM call per uncertain chunk, and on CPU Ollama the parallel calls queue | Batch grading with structured output, and score the reranker thresholds on the benchmark |

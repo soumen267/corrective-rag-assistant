@@ -29,7 +29,7 @@ setting. It has been deployed to an AWS EC2 server using Bedrock.
 | **Users** | JWT login, admin-created accounts, per-user document isolation, stored chat history, answer feedback, delete-my-data |
 | **Speed** | Parallel chunk grading, optional reranker-score shortcuts, answer cache, startup model preload, per-step timing logs |
 | **Governance** | Audit log, AI-answer notice, data-handling and limitations page ([GOVERNANCE.md](GOVERNANCE.md)) |
-| **Quality** | 298 offline tests and a retrieval benchmark with 55 labelled questions |
+| **Quality** | 302 offline tests and a retrieval benchmark with 55 labelled questions |
 | **Delivery** | GitHub Actions tests, AWS deployment, optional deploy job, Dockerfile |
 
 ## How a Question Is Answered
@@ -207,6 +207,8 @@ python -m pytest
 
 The tests run offline with mocked models and in-memory SQLite, and GitHub Actions
 runs them on pushes to `main` and on pull requests. See [Testing](guides/testing.md).
+A second job runs the retrieval benchmark and fails below Hit@3 0.95 or MRR 0.95
+([details](guides/evaluation.md#ci-quality-gate)).
 
 The app has run on a single AWS EC2 server with Nginx, MariaDB and Amazon Bedrock
 (`LLM_PROVIDER=bedrock`), with an optional automatic deploy job. AWS resources are
@@ -216,7 +218,7 @@ billable. See [Deployment](guides/deployment.md).
 
 - Answer quality was scored on only 10 answers, by a weak local judge.
 - The benchmark is small and written by one author.
-- CI runs mocked tests only, so a drop in retrieval or safety scores cannot stop a deploy.
+- CI gates retrieval scores only, so a drop in answer quality or safety cannot stop a deploy.
 - Prompt-injection defences are incomplete.
 - One server and one worker: limits and the answer cache reset on restart.
 

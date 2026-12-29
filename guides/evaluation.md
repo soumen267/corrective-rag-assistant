@@ -59,6 +59,18 @@ python src/compare_retrieval.py --markdown   # tables in Markdown
 python src/evaluate_retrieval.py             # per-question results
 ```
 
+### CI quality gate
+
+The `retrieval-benchmark` job in [tests.yml](../.github/workflows/tests.yml) runs
+the benchmark on every push to `main` and every pull request. It fails, and blocks
+the deploy job, when the production pipeline (hybrid + rerank) scores below
+**Hit@3 0.95** or **MRR 0.95**. With 45 in-scope questions, two complete misses
+still pass and three fail. Out-of-scope rejection is not gated.
+
+```bash
+python src/compare_retrieval.py --min-hit3 0.95 --min-mrr 0.95
+```
+
 ### Answer quality (RAGAS)
 
 ```bash

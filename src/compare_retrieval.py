@@ -4,6 +4,7 @@ Run from the project root:
 
     python src/compare_retrieval.py            # human-readable report
     python src/compare_retrieval.py --markdown # README-ready tables
+    python src/compare_retrieval.py --min-hit3 0.95 --min-mrr 0.95  # CI gate
 
 The corpus in eval/corpus is indexed into a temporary store, so the run is
 reproducible and never touches your real documents, vectors or database.
@@ -189,6 +190,22 @@ def rate(numerator: float, denominator: int) -> float:
     return numerator / denominator if denominator else 0.0
 
 
+def gate_failures(
+    result: dict, min_hit3: float | None, min_mrr: float | None
+) -> list[str]:
+    """Describe each score of one strategy that is below its minimum."""
+    overall = result["overall"]
+    checks = [
+        (f"Hit@{FINAL_LIMIT}", overall["hit3"], min_hit3),
+        ("MRR", overall["rr"], min_mrr),
+    ]
+    return [
+        f"{label} {rate(total, overall['count']):.3f} is below {minimum:.3f}"
+        for label, total, minimum in checks
+        if minimum is not None and rate(total, overall["count"]) < minimum
+    ]
+
+
 def threshold_analysis(positive: list[float], negative: list[float]) -> dict | None:
     """How well does the top-1 score separate in-scope from out-of-scope?
 
@@ -338,6 +355,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--markdown", action="store_true",
                         help="print README-ready tables instead of the text report")
+    parser.add_argument("--min-hit3", type=float,
+                        help=f"exit with an error if the production Hit@{FINAL_LIMIT} "
+                             "(0 to 1) is lower")
+    parser.add_argument("--min-mrr", type=float,
+                        help="exit with an error if the production MRR is lower")
     args = parser.parse_args()
 
     test_cases = load_questions()
@@ -362,6 +384,11 @@ def main() -> None:
         print_markdown_report(results, analysis)
     else:
         print_text_report(results, analysis)
+
+    # The last strategy is the one the app uses.
+    failures = gate_failures(reranked, args.min_hit3, args.min_mrr)
+    if failures:
+        sys.exit("Retrieval quality gate failed: " + "; ".join(failures))
 
 
 if __name__ == "__main__":

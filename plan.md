@@ -5,14 +5,14 @@ Roadmap for the Corrective RAG Assistant. Derived from [guides/limitations.md](g
 ## Current state
 
 - Hybrid retrieval, corrective retry, grading, groundedness check, citations, input/output guards, audit log, feedback, answer cache, model cascade: **done**
-- 298 offline tests, 55-question retrieval benchmark (hybrid + rerank: Hit@3 100%), red-team suite
+- 302 offline tests, 55-question retrieval benchmark (hybrid + rerank: Hit@3 100%), red-team suite
 - Deployed to AWS EC2 with Bedrock; GitHub Actions runs tests and an optional deploy job
 
 ## Phase 1: Quality gates (highest value)
 
 Goal: a bad change can't ship unnoticed.
 
-- [ ] Run retrieval benchmark in CI and fail under a Hit@3 / MRR threshold
+- [x] Run retrieval benchmark in CI and fail under a Hit@3 / MRR threshold (0.95 each)
 - [ ] Run a fixed red-team subset in CI (against a mocked or small model) and fail on regressions
 - [ ] Tune and verify reranker-score grading thresholds (`GRADER_SKIP_SCORE`, `GRADER_REJECT_SCORE`) on the 55-question set before enabling in production
 - [ ] Add an independently written, harder question set (current set has one author)
